@@ -13,6 +13,29 @@ import {
 import type { FluidImpulse } from './neural/handwiredFluid';
 import type { RadianceCascades3D, RcActorOccluder } from './neural/radianceCascades3D';
 import {
+  evalStyleMotionMlp,
+  evaluateCoupledSpineJhatka,
+  evaluateCrawlerNailPlacement,
+  evaluateWeirdSphereTouchPush,
+  evaluateWeirdPattiRip,
+  evaluateJlRisePointCollapse,
+  evaluateFinisherTwoHandGesture,
+  type CultistStyleId,
+  type MotionResidual,
+  type CoupledSpineJhatkaState,
+} from './neural/neuralMotion';
+import { computeJusticeLadyFacialBounds } from './neural/facialRig';
+import {
+  CONFUSED_CROWD_COUNT,
+  evaluateConfusedCrowd,
+} from './neural/confusedCrowd';
+import {
+  solveTwoBoneArmIK,
+  evaluateCleanHammerStrikeIK,
+  orientHammerWorld,
+  buildDeformingPattiRibbon,
+} from './neural/ikMotion';
+import {
   extractSkeletonBindMap,
   retargetMixamoClipToAnny,
   sampleRootMotionClipTime,
@@ -36,6 +59,8 @@ interface RiggedActor {
   bones: Record<string, THREE.Object3D>;
   restPoses: BoneRestPose[];
   soleOffset: number;
+  hammerNode?: THREE.Object3D;
+  hammerRestQuat?: THREE.Quaternion;
 }
 
 export interface FilmCharacters {
@@ -50,6 +75,7 @@ export interface FilmCharacters {
     cultStates: Record<CultistState['id'], CultistState>,
     portalSilhouettesProgress: number,
     t: number,
+    stepInsideCameraPos?: THREE.Vector3 | null,
   ) => void;
 }
 
@@ -401,15 +427,11 @@ function buildGravityTaraazoo(ironMat: THREE.Material): {
 /** Build Justice Lady's chaotic 88-nail crown, nathni, wet tear trails, and removable black patti on ANNY Head bone. */
 function attachJusticeLadyHeadProps(
   headBone: THREE.Object3D,
-  scene: THREE.Scene,
   ironMat: THREE.Material,
-  pattiMat: THREE.Material,
   tearMat: THREE.Material,
   nailGeo: THREE.BufferGeometry,
 ): {
   crownAnchor: THREE.Object3D;
-  pattiOnHead: THREE.Group;
-  pattiDetachedWorld: THREE.Group;
 } {
   const crownAnchor = new THREE.Object3D();
   crownAnchor.position.set(0, 0.14, 0.01);
@@ -466,38 +488,7 @@ function attachJusticeLadyHeadProps(
     headBone.add(drop);
   }
 
-  // Removable Black Patti blindfold wrapped snugly around her eyes + trailing knot tails
-  const buildPattiMesh = () => {
-    const g = new THREE.Group();
-    const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.104, 0.104, 0.048, 24, 1, true),
-      pattiMat,
-    );
-    band.scale.set(0.98, 1.0, 1.12);
-    g.add(band);
-
-    // Knot & two fluttering cloth tails behind head
-    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), pattiMat);
-    knot.position.set(0, 0, -0.118);
-    g.add(knot);
-    for (const s of [-1, 1]) {
-      const tail = new THREE.Mesh(new THREE.PlaneGeometry(0.032, 0.22), pattiMat);
-      tail.position.set(s * 0.025, -0.095, -0.128);
-      tail.rotation.set(0.18, s * 0.22, s * 0.16);
-      g.add(tail);
-    }
-    return g;
-  };
-
-  const pattiOnHead = buildPattiMesh();
-  pattiOnHead.position.set(0, 0.088, 0.012);
-  headBone.add(pattiOnHead);
-
-  const pattiDetachedWorld = buildPattiMesh();
-  pattiDetachedWorld.visible = false;
-  scene.add(pattiDetachedWorld);
-
-  return { crownAnchor, pattiOnHead, pattiDetachedWorld };
+  return { crownAnchor };
 }
 
 /** Attach nailed iron Kadas onto Justice Lady's forearms. */
@@ -631,13 +622,6 @@ export function createFilmCharacters(
   const ntcCharcoal = assets.ntc?.materials.charcoal;
 
   // NTC / Hybrid Neural-Guided Bind-Pose PBR + 3D RC-GI Materials (zero texture swim!)
-  const jlSkinMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
-    tintHex: 0x262629,
-    rimStrength: 0.36,
-    sheenRoughness: 0.80,
-    ntcMat: ntcCharcoal,
-    rc3d,
-  });
   const jlSaariMat = createHybridSkinnedSaariMaterial(
     assets.charcoal,
     uniforms,
@@ -652,9 +636,9 @@ export function createFilmCharacters(
     rc3d,
   });
   const silhouetteMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
-    tintHex: 0x0c0d0f,
-    rimStrength: 0.22,
-    sheenRoughness: 0.94,
+    tintHex: 0x0e0f12,
+    rimStrength: 0.24,
+    sheenRoughness: 0.93,
     ntcMat: ntcCharcoal,
     rc3d,
   });
@@ -680,13 +664,27 @@ export function createFilmCharacters(
   const woodMat = createNeuralSplinteredWoodMaterial(uniforms, rc3d);
 
   // ============================================================================
-  // 1. ANNY JUSTICE LADY (`justice_lady.glb`) + CLONED-WEIGHT SKINNED SAARI + TRAIN
+  // 1. ANNY JUSTICE LADY (`justice_lady.glb`) + AUTO-ANCHORED FACIAL RIG + CLONED SAARI
   // ============================================================================
   const jlRoot = new THREE.Group();
   jlRoot.name = 'ANNY_JusticeLady';
   const jlModel: THREE.Object3D = assets.characters.justiceLady
     ? SkeletonUtils.clone(assets.characters.justiceLady)
-    : createFallbackHumanoid(jlSkinMat, 1.62);
+    : createFallbackHumanoid(cultCharcoalMat, 1.62);
+
+  // Collect bones FIRST so Module 2 auto-anchors facial region Gaussians directly from `justice_lady.glb`!
+  const jlRig = collectBonesAndRestPoses(jlModel);
+  const jlFacialAnchors = computeJusticeLadyFacialBounds(jlModel, jlRig.bones['Head']);
+
+  // Build Justice Lady's skin material with TSL bind-pose micro-facial displacement (ONLY on JL's skin!)
+  const jlSkinMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
+    tintHex: 0x262629,
+    rimStrength: 0.36,
+    sheenRoughness: 0.80,
+    ntcMat: ntcCharcoal,
+    rc3d,
+    facialAnchors: jlFacialAnchors,
+  });
 
   jlModel.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
@@ -702,7 +700,6 @@ export function createFilmCharacters(
   // Clone ANNY's exact torso/pelvis/leg triangles & bind weights for zero-clipping saari! (Refinement #3)
   buildClonedWeightSkinnedSaari(jlModel, jlSaariMat, isSoftwareGl);
 
-  const jlRig = collectBonesAndRestPoses(jlModel);
   const jlLib = buildRetargetedActionLibrary(
     jlModel,
     assets.animSources,
@@ -721,23 +718,21 @@ export function createFilmCharacters(
     soleOffset: 0.052,
   };
 
-  // Mount 88-nail crown, circular nathni, wet cheek tears & removable black patti directly on ANNY Head bone
+  // Mount 88-nail crown, circular nathni & wet cheek tears directly on ANNY Head bone
   let crownAnchor: THREE.Object3D = jlRoot;
-  let pattiOnHead: THREE.Group | null = null;
-  let pattiDetachedWorld: THREE.Group | null = null;
   if (jlRig.bones['Head']) {
     const headProps = attachJusticeLadyHeadProps(
       jlRig.bones['Head'],
-      scene,
       forgedIronMat,
-      pattiMat,
       tearMat,
       nailGeo,
     );
     crownAnchor = headProps.crownAnchor;
-    pattiOnHead = headProps.pattiOnHead;
-    pattiDetachedWorld = headProps.pattiDetachedWorld;
   }
+
+  // Single continuous deforming cloth-ribbon Black Patti (never blinks/pops a rigid cylinder!)
+  const pattiRibbon = buildDeformingPattiRibbon(pattiMat, isSoftwareGl);
+  scene.add(pattiRibbon.mesh);
 
   // Mount nailed iron Kadas on forearms
   attachNailedKadas(jlRig.bones, forgedIronMat, nailGeo);
@@ -876,26 +871,33 @@ export function createFilmCharacters(
     if (rHand) {
       if (brokenHammer) {
         const stick = buildBrokenWoodenStick(woodMat);
+        stick.scale.setScalar(0.88);
         stick.rotation.set(Math.PI * 0.45, 0, 0);
-        stick.position.set(0, 0.07, -0.06);
+        stick.position.set(0.01, 0.05, -0.02);
         rHand.add(stick);
       } else if (assets.props.hammer) {
+        // Real blacksmith hammer proportions: cult_hammer_4x3.glb is 1.20m tall & 0.83m wide at scale=1!
+        // Scaling to (0.22, 0.34, 0.22) yields a realistic ~41cm handle & ~18cm forged iron head gripped cleanly in hand!
         const h = assets.props.hammer.clone(true);
         applyPropMaterial(h, forgedIronMat);
-        h.scale.setScalar(0.56);
-        h.rotation.set(Math.PI * 0.48, 0, 0);
-        h.position.set(0, 0.07, -0.08);
+        h.scale.set(0.22, 0.34, 0.22);
+        h.rotation.set(Math.PI * 0.46, Math.PI * 0.5, 0);
+        h.position.set(0.01, 0.055, 0.025);
         rHand.add(h);
+        actor.hammerNode = h;
+        actor.hammerRestQuat = h.quaternion.clone();
       } else {
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.72, 8), forgedIronMat);
-        shaft.position.y = 0.34;
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.11), forgedIronMat);
-        head.position.y = 0.68;
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.40, 8), forgedIronMat);
+        shaft.position.y = 0.20;
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.072, 0.072), forgedIronMat);
+        head.position.y = 0.38;
         const grp = new THREE.Group();
         grp.add(shaft, head);
-        grp.rotation.x = Math.PI * 0.48;
-        grp.position.set(0, 0.07, -0.08);
+        grp.rotation.set(Math.PI * 0.46, Math.PI * 0.5, 0);
+        grp.position.set(0.01, 0.055, 0.025);
         rHand.add(grp);
+        actor.hammerNode = grp;
+        actor.hammerRestQuat = grp.quaternion.clone();
       }
     }
   };
@@ -920,13 +922,40 @@ export function createFilmCharacters(
   });
 
   // ============================================================================
-  // 3. 8 DISTANT FACELESS DARK PORTAL SILHOUETTES (Shots 11-12 — Refinement #7)
+  // 3. 10 CONFUSED ROAMING DARK PORTAL CULTISTS (Module 3 — Shots 11-12 + Step Inside)
   // ============================================================================
+  const crowdTemplates = [gauntTpl, sprintTpl, weirdTpl];
   const portalSilhouettes: RiggedActor[] = [];
-  for (let i = 0; i < 8; i++) {
-    const sil = setupCultist(gauntTpl, 2.25, 0.92 + (i % 3) * 0.06, silhouetteMat, ['creepy_walk']);
+  for (let i = 0; i < CONFUSED_CROWD_COUNT; i++) {
+    const tpl = crowdTemplates[i % crowdTemplates.length];
+    const sil = setupCultist(
+      tpl,
+      2.22,
+      0.91 + (i % 4) * 0.045,
+      silhouetteMat,
+      ['creepy_walk'],
+    );
+    attachCultistGear(sil, false);
     sil.root.visible = false;
     portalSilhouettes.push(sil);
+  }
+
+  // Beat 1 (Shot 04): Detached single iron "placed nail" pinched in Crawler's left fingers -> transferred to JL's scalp!
+  const crawlerPlacedNail = new THREE.Mesh(nailGeo, forgedIronMat);
+  crawlerPlacedNail.name = 'CrawlerPlacedNail';
+  crawlerPlacedNail.scale.set(1.18, 1.28, 1.18);
+  crawlerPlacedNail.visible = false;
+  scene.add(crawlerPlacedNail);
+
+  // Beat 5 (Shot 12): Prominent pinched iron nail held up in Finisher's left fingers during two-hand pantomime
+  const finisherPinchedNail = new THREE.Mesh(nailGeo, forgedIronMat);
+  finisherPinchedNail.name = 'FinisherPinchedNail';
+  finisherPinchedNail.scale.set(1.22, 1.32, 1.22);
+  finisherPinchedNail.rotation.set(Math.PI * 0.52, 0.0, 0.14);
+  finisherPinchedNail.position.set(0.02, 0.09, 0.04);
+  finisherPinchedNail.visible = false;
+  if (cultists.finisher.bones['LeftHand']) {
+    cultists.finisher.bones['LeftHand'].add(finisherPinchedNail);
   }
 
   // 18 Rusty iron nails slipping deterministically from the Weird One's left hand in Shot 06
@@ -940,11 +969,63 @@ export function createFilmCharacters(
   const _dummy = new THREE.Object3D();
   const _deltaQ = new THREE.Quaternion();
   const _parentWorldQ = new THREE.Quaternion();
+  const _modelWorldQ = new THREE.Quaternion();
+  const _headWorldQ = new THREE.Quaternion();
+  const _headLocalQ = new THREE.Quaternion();
   const _hipsWorldPos = new THREE.Vector3();
   const _headWorldPos = new THREE.Vector3();
+  const _liveCrownPos = new THREE.Vector3();
+  const _liveHeadPos = new THREE.Vector3();
+  const _liveHeadQuat = new THREE.Quaternion();
+  const _knotWorldPos = new THREE.Vector3();
+  const _weirdPullHandPos = new THREE.Vector3();
+  const _crawlerHandPos = new THREE.Vector3();
+  const _nailTargetPos = new THREE.Vector3();
+  const _ikTarget = new THREE.Vector3();
+  const _ikPole = new THREE.Vector3();
+  const _jlChestPos = new THREE.Vector3();
+  const _jlLeftDir = new THREE.Vector3();
+  const _jlFwdDir = new THREE.Vector3();
+  const _jlRightShoulderPos = new THREE.Vector3();
+  const _jlLeftShoulderPos = new THREE.Vector3();
   const _axisX = new THREE.Vector3(1, 0, 0);
   const _axisY = new THREE.Vector3(0, 1, 0);
   const _axisZ = new THREE.Vector3(0, 0, 1);
+
+  const _spineState: CoupledSpineJhatkaState = {
+    headPitch: 0,
+    headRoll: 0,
+    neckPitch: 0,
+    spine2Pitch: 0,
+    spine1Pitch: 0,
+    leftShoulderDrop: 0,
+    leftArmRecoil: 0,
+    taraazooWave: 0,
+    hyperventilation: 0,
+    breathHeave: 0,
+    taraazooArmDrag: 0,
+  };
+  const _motionRes: MotionResidual = {
+    spinePitch: 0,
+    spineTwist: 0,
+    spineRoll: 0,
+    headTilt: 0,
+    headTurn: 0,
+    shoulderAsym: 0,
+    armSway: 0,
+    hipDrop: 0,
+  };
+
+  const CULTIST_STYLE_MAP: Record<CultistState['id'], { style: CultistStyleId; seed: number }> = {
+    crawler: { style: 'crawler', seed: 1.1 },
+    walker: { style: 'walker', seed: 2.4 },
+    sprinter: { style: 'sprinter', seed: 3.7 },
+    weird: { style: 'weird', seed: 5.2 },
+    relentlessA: { style: 'relentless', seed: 6.8 },
+    relentlessB: { style: 'relentless', seed: 8.3 },
+    finisher: { style: 'relentless', seed: 9.7 },
+    witness: { style: 'walker', seed: 11.2 },
+  };
 
   /** Resolve exact clip time using extracted Mixamo root-motion curve or impact sync! */
   const resolveClipTime = (
@@ -1010,16 +1091,17 @@ export function createFilmCharacters(
   };
 
   // ============================================================================
-  // MASTER DETERMINISTIC CHARACTER UPDATE
+  // MASTER DETERMINISTIC CHARACTER UPDATE (MODULES 1, 2 & 3 INTEGRATED)
   // ============================================================================
   const update = (
     jlState: JusticeLadyState,
     cultStates: Record<CultistState['id'], CultistState>,
     portalSilhouettesProgress: number,
     t: number,
+    stepInsideCameraPos?: THREE.Vector3 | null,
   ) => {
     // --------------------------------------------------------------------------
-    // 1. ANNY JUSTICE LADY (Retargeted Mixamo FBX + Cloned Skinned Saari + Train + Props)
+    // 1. ANNY JUSTICE LADY (Retargeted Mixamo + Coupled Cervical-Spine Jhatka + Beat 4 + Facial Basis)
     // --------------------------------------------------------------------------
     jlRoot.position.set(jlState.position.x, jlState.position.y, jlState.position.z);
     jlRoot.rotation.set(0, jlState.rotationY, 0);
@@ -1063,71 +1145,194 @@ export function createFilmCharacters(
       jlRoot.position.y += THREE.MathUtils.clamp(jlCorrectionY, -0.45, 0.65) * standClampWeight;
     }
 
-    // Additive expressive acting layer on ANNY Justice Lady (applied fresh after reset + mixer)
+    // Module 1: Coupled Damped Cervical-Spine Jhatka + Heavy Snoring-to-Fear Breath + Beat 4
+    evaluateCoupledSpineJhatka(t, jlState.dead, jlState.screamIntensity, _spineState);
+    const jlBeat4 = evaluateJlRisePointCollapse(
+      t,
+      jlState.standProgress,
+      jlState.pointingAmount,
+      jlState.dead,
+    );
+
+    const jlSpine1 = justiceLady.bones['Spine1'];
     const jlSpine2 = justiceLady.bones['Spine2'];
     const jlHead = justiceLady.bones['Head'];
     const jlNeck = justiceLady.bones['Neck'];
+    const jlRightShoulder = justiceLady.bones['RightShoulder'];
     const jlRightArm = justiceLady.bones['RightArm'];
     const jlRightForeArm = justiceLady.bones['RightForeArm'];
+    const jlRightHand = justiceLady.bones['RightHand'];
+    const jlLeftShoulder = justiceLady.bones['LeftShoulder'];
     const jlLeftArm = justiceLady.bones['LeftArm'];
+    const jlLeftForeArm = justiceLady.bones['LeftForeArm'];
+    const jlLeftHand = justiceLady.bones['LeftHand'];
 
     if (!jlState.dead) {
+      // Mid-spine compression wave + Beat 4 forward torso weight-shift rising off monolith throne
+      if (jlSpine1) {
+        _deltaQ.setFromAxisAngle(_axisX, _spineState.spine1Pitch + jlBeat4.torsoForwardShift);
+        jlSpine1.quaternion.multiply(_deltaQ);
+      }
+
+      // Upper thoracic heavy snoring / anticipatory hyperventilation + coupled jhatka recoil
       if (jlSpine2) {
-        const breathPitch = (jlState.breathPhase - 0.5) * 0.065;
-        _deltaQ.setFromAxisAngle(_axisX, breathPitch);
+        const chestPitch = _spineState.breathHeave + _spineState.spine2Pitch;
+        _deltaQ.setFromAxisAngle(_axisX, chestPitch);
         jlSpine2.quaternion.multiply(_deltaQ);
       }
 
-      if (jlHead) {
-        // Violent hammer Jhatka recoil + Shot 09 silent 38Hz anguish head throw-back
-        const jhatkaPitch = jlState.headJhatka * 0.42;
-        const jhatkaRoll = jlState.headJhatka * Math.sin(t * 22.0) * 0.16;
-        const screamBack = -jlState.screamIntensity * 0.36;
-        const tremor = Math.sin(t * 36.0) * 0.015 * (0.4 + jlState.screamIntensity * 2.4);
-        _deltaQ.setFromAxisAngle(_axisX, jhatkaPitch + screamBack + tremor);
-        jlHead.quaternion.multiply(_deltaQ);
-        _deltaQ.setFromAxisAngle(_axisZ, jhatkaRoll);
-        jlHead.quaternion.multiply(_deltaQ);
-      }
-      if (jlNeck && jlState.headJhatka > 0.01) {
-        _deltaQ.setFromAxisAngle(_axisX, jlState.headJhatka * 0.18);
+      // Cervical Neck lag wave (32ms behind Head)
+      if (jlNeck) {
+        _deltaQ.setFromAxisAngle(_axisX, _spineState.neckPitch - jlState.screamIntensity * 0.14);
         jlNeck.quaternion.multiply(_deltaQ);
       }
 
-      // Shot 08: Pointing her right arm boldly toward the towering Planetary Eclipse!
-      if (jlRightArm && jlState.pointingAmount > 0.01) {
-        _deltaQ.setFromAxisAngle(_axisX, -jlState.pointingAmount * 1.18);
+      // Head: coupled damped jhatka whip + Shot 09 38Hz anguish head throw-back & tremor
+      if (jlHead) {
+        const screamBack = -jlState.screamIntensity * 0.36;
+        const tremor =
+          Math.sin(t * 38.0) * 0.016 * (0.35 + _spineState.hyperventilation * 1.4 + jlState.screamIntensity * 2.5);
+        _deltaQ.setFromAxisAngle(_axisX, _spineState.headPitch + screamBack + tremor);
+        jlHead.quaternion.multiply(_deltaQ);
+        _deltaQ.setFromAxisAngle(_axisZ, _spineState.headRoll);
+        jlHead.quaternion.multiply(_deltaQ);
+      }
+
+      // Shot 08 (Beat 4): Pointing right arm boldly toward the towering 21.6m Planetary Eclipse!
+      if (jlRightArm && jlBeat4.rightArmPoint > 0.01) {
+        _deltaQ.setFromAxisAngle(_axisX, -jlBeat4.rightArmPoint * 1.22);
         jlRightArm.quaternion.multiply(_deltaQ);
-        _deltaQ.setFromAxisAngle(_axisY, jlState.pointingAmount * 0.18);
+        _deltaQ.setFromAxisAngle(_axisY, jlBeat4.rightArmPoint * 0.18);
         jlRightArm.quaternion.multiply(_deltaQ);
       }
-      if (jlRightForeArm && jlState.pointingAmount > 0.01) {
-        _deltaQ.setFromAxisAngle(_axisX, -jlState.pointingAmount * 0.16);
+      if (jlRightForeArm && jlBeat4.rightArmPoint > 0.01) {
+        _deltaQ.setFromAxisAngle(_axisX, -jlBeat4.rightArmPoint * 0.16);
         jlRightForeArm.quaternion.multiply(_deltaQ);
       }
 
-      // Hold LeftArm slightly forward so the inseparable Taraazoo hangs clearly in view
-      if (jlLeftArm) {
-        _deltaQ.setFromAxisAngle(_axisX, -0.32 - jlState.screamIntensity * 0.18);
-        jlLeftArm.quaternion.multiply(_deltaQ);
+      // Perpetual heavy iron Taraazoo weight drag on LeftShoulder
+      if (jlLeftShoulder) {
+        _deltaQ.setFromAxisAngle(_axisZ, _spineState.leftShoulderDrop);
+        jlLeftShoulder.quaternion.multiply(_deltaQ);
+      }
+
+      // ------------------------------------------------------------------------
+      // WORLD-SPACE 2-BONE ARM IK FOR JUSTICE LADY:
+      //  - Seated (Shots 01-07): RIGHT hand cleanly tucked BEHIND her back,
+      //    LEFT arm raised clearly IN FRONT holding the inseparable iron Taraazoo!
+      //  - Standing (Shots 08-09): Left arm holds Taraazoo clearly out to her front-left
+      //    while Right arm points toward the 21.6m Planetary Eclipse!
+      // ------------------------------------------------------------------------
+      jlRoot.updateMatrixWorld(true);
+      if (jlSpine2) {
+        jlSpine2.getWorldPosition(_jlChestPos);
+      } else {
+        _jlChestPos.set(jlRoot.position.x, jlRoot.position.y + 1.15, jlRoot.position.z);
+      }
+      _jlFwdDir.set(Math.sin(jlState.rotationY), 0, Math.cos(jlState.rotationY)).normalize();
+      if (jlLeftShoulder && jlRightShoulder) {
+        jlLeftShoulder.getWorldPosition(_jlLeftShoulderPos);
+        jlRightShoulder.getWorldPosition(_jlRightShoulderPos);
+        _jlLeftDir.subVectors(_jlLeftShoulderPos, _jlRightShoulderPos);
+        _jlLeftDir.y = 0;
+        if (_jlLeftDir.lengthSq() > 1e-5) {
+          _jlLeftDir.normalize();
+        } else {
+          _jlLeftDir.set(Math.cos(jlState.rotationY), 0, -Math.sin(jlState.rotationY));
+        }
+      } else {
+        _jlLeftDir.set(Math.cos(jlState.rotationY), 0, -Math.sin(jlState.rotationY));
+      }
+
+      const seatedWeight = 1.0 - THREE.MathUtils.smoothstep(jlState.standProgress, 0.02, 0.48);
+
+      // 1. LEFT ARM RAISED IN FRONT holding the Taraazoo clearly clear of her torso & knees!
+      const taraazooRecoilY = _spineState.leftArmRecoil * 0.18 - _spineState.taraazooArmDrag * 0.25;
+      const taraazooFwd = THREE.MathUtils.lerp(0.36, 0.44, seatedWeight);
+      const taraazooSide = THREE.MathUtils.lerp(0.35, 0.36, seatedWeight);
+      const taraazooHeight = THREE.MathUtils.lerp(-0.02, 0.22, seatedWeight) + taraazooRecoilY;
+      _ikTarget
+        .copy(_jlChestPos)
+        .addScaledVector(_jlLeftDir, taraazooSide)
+        .addScaledVector(_jlFwdDir, taraazooFwd);
+      _ikTarget.y += taraazooHeight;
+      _ikPole
+        .copy(_jlChestPos)
+        .addScaledVector(_jlLeftDir, 0.72)
+        .addScaledVector(_jlFwdDir, 0.10);
+      _ikPole.y -= 0.28;
+      solveTwoBoneArmIK(
+        jlRoot,
+        jlLeftArm,
+        jlLeftForeArm,
+        jlLeftHand,
+        _ikTarget,
+        _ikPole,
+        THREE.MathUtils.lerp(0.75, 1.0, seatedWeight),
+      );
+
+      // 2. RIGHT ARM CLEANLY BEHIND HER BACK while seated (releases smoothly when she rises in Shot 08!)
+      if (seatedWeight > 0.01) {
+        _ikTarget
+          .copy(_jlChestPos)
+          .addScaledVector(_jlLeftDir, -0.10)
+          .addScaledVector(_jlFwdDir, -0.22);
+        _ikTarget.y -= 0.24;
+        _ikPole
+          .copy(_jlChestPos)
+          .addScaledVector(_jlLeftDir, -0.62)
+          .addScaledVector(_jlFwdDir, -0.32);
+        _ikPole.y -= 0.16;
+        solveTwoBoneArmIK(
+          jlRoot,
+          jlRightArm,
+          jlRightForeArm,
+          jlRightHand,
+          _ikTarget,
+          _ikPole,
+          seatedWeight,
+        );
       }
     }
 
-    // Update world matrices after additive acting so Taraazoo, Train, Patti & Sparks align 100%!
+    // Update world matrices after IK & additive acting so Taraazoo, Train, Patti, Facial Basis & Sparks align 100%!
     jlRoot.updateMatrixWorld(true);
 
-    // Gravity-stabilize the inseparable Taraazoo weighing scale under true world -Y
+    // Snapshot Justice Lady's exact live crown, head, and rear patti-knot world coordinates for cultist IK!
+    crownAnchor.getWorldPosition(_liveCrownPos);
+    if (jlHead) {
+      jlHead.getWorldPosition(_liveHeadPos);
+      jlHead.getWorldQuaternion(_liveHeadQuat);
+      jlModel.getWorldQuaternion(_modelWorldQ);
+      _headLocalQ.copy(_modelWorldQ).invert().multiply(_liveHeadQuat);
+      uniforms.uJlHeadRight.value.set(1, 0, 0).applyQuaternion(_headLocalQ).normalize();
+      uniforms.uJlHeadUp.value.set(0, 1, 0).applyQuaternion(_headLocalQ).normalize();
+      uniforms.uJlHeadForward.value.set(0, 0, 1).applyQuaternion(_headLocalQ).normalize();
+
+      // Exact world position of the black patti knot behind her skull
+      _knotWorldPos
+        .set(0, 0.088, -0.118)
+        .applyQuaternion(_liveHeadQuat)
+        .add(_liveHeadPos);
+    } else {
+      _liveHeadPos.copy(_liveCrownPos);
+      _liveHeadQuat.identity();
+      _knotWorldPos.copy(_liveCrownPos).add(new THREE.Vector3(0, -0.05, -0.12));
+    }
+
+    // Gravity-stabilize the inseparable Taraazoo weighing scale under true world -Y + coupled spine wave!
     if (taraazoo.root.parent) {
       taraazoo.root.parent.getWorldQuaternion(_parentWorldQ);
       taraazoo.pendulum.quaternion.copy(_parentWorldQ).invert();
-      _deltaQ.setFromAxisAngle(_axisZ, jlState.taraazooSwing);
+      const totalSwing = jlState.taraazooSwing + _spineState.taraazooWave;
+      _deltaQ.setFromAxisAngle(_axisZ, totalSwing);
       taraazoo.pendulum.quaternion.multiply(_deltaQ);
-      _deltaQ.setFromAxisAngle(_axisX, jlState.taraazooSwing * 0.45);
+      _deltaQ.setFromAxisAngle(_axisX, totalSwing * 0.45);
       taraazoo.pendulum.quaternion.multiply(_deltaQ);
 
-      taraazoo.beamGroup.rotation.z = jlState.taraazooTilt;
-      taraazoo.leftPan.rotation.z = -jlState.taraazooTilt;
-      taraazoo.rightPan.rotation.z = -jlState.taraazooTilt;
+      taraazoo.beamGroup.rotation.z = jlState.taraazooTilt + _spineState.taraazooWave * 0.45;
+      taraazoo.leftPan.rotation.z = -(jlState.taraazooTilt + _spineState.taraazooWave * 0.45);
+      taraazoo.rightPan.rotation.z = -(jlState.taraazooTilt + _spineState.taraazooWave * 0.45);
     }
 
     // Update 4.8m dynamic sweeping Saari train anchored to her real world waist/hips
@@ -1144,24 +1349,6 @@ export function createFilmCharacters(
       jlState.dead,
       t,
     );
-
-    // Removable Black Patti blindfold (Shot 09 rip-off at t = 139.2s)
-    if (pattiOnHead && pattiDetachedWorld) {
-      pattiOnHead.visible = !jlState.pattiDetached;
-      pattiDetachedWorld.visible = jlState.pattiDetached;
-      if (jlState.pattiDetached) {
-        crownAnchor.getWorldPosition(_headWorldPos);
-        const f = jlState.pattiFallProgress;
-        const backX = -Math.sin(jlState.rotationY);
-        const backZ = -Math.cos(jlState.rotationY);
-        pattiDetachedWorld.position.set(
-          _headWorldPos.x + backX * (0.18 + f * 0.65) + Math.sin(f * 7.5) * 0.16 * (1 - f),
-          Math.max(0.03, _headWorldPos.y - 0.05 - f * f * (_headWorldPos.y - 0.08)),
-          _headWorldPos.z + backZ * (0.18 + f * 0.65) + Math.cos(f * 6.0) * 0.12 * (1 - f),
-        );
-        pattiDetachedWorld.rotation.set(f * 1.45, jlState.rotationY + f * 2.2, f * 0.85);
-      }
-    }
 
     // 36 Cascading loose nails raining off her crown onto the mirror sea in Shot 08
     if (jlState.nailsCascading > 0.01) {
@@ -1197,8 +1384,13 @@ export function createFilmCharacters(
     }
 
     // --------------------------------------------------------------------------
-    // 2. ALL 8 FOREGROUND HAMMERING CULTISTS (1:1 Root-Motion + Floor Contact Clamp!)
+    // 2. ALL 8 FOREGROUND HAMMERING CULTISTS (Neural Style MLP + 5 Bespoke Screenplay Beats!)
     // --------------------------------------------------------------------------
+    const beat1Crawler = evaluateCrawlerNailPlacement(t);
+    const beat2Weird = evaluateWeirdSphereTouchPush(t);
+    const beat3WeirdPatti = evaluateWeirdPattiRip(t);
+    const beat5Finisher = evaluateFinisherTwoHandGesture(t);
+
     (Object.keys(cultists) as CultistState['id'][]).forEach((id) => {
       const actor = cultists[id];
       const st = cultStates[id];
@@ -1228,7 +1420,7 @@ export function createFilmCharacters(
         st.blendWeight,
       );
 
-      // Lowest-joint ground contact clamp: crawling palms & running boots kiss their reflections! (Refinement #4)
+      // Lowest-joint ground contact clamp: crawling palms & running boots kiss their reflections!
       const correctionY = computeGroundContactCorrectionY(
         actor.root,
         actor.bones,
@@ -1237,39 +1429,341 @@ export function createFilmCharacters(
       );
       actor.root.position.y += THREE.MathUtils.clamp(correctionY, -0.5, 0.65);
 
-      // Drift-free additive acting layer
-      const cRightArm = actor.bones['RightArm'];
-      const cLeftArm = actor.bones['LeftArm'];
+      // Module 1: Style-Conditioned Neural Gait & Personality MLP residuals (8 -> 8 -> 8 tanh)
+      const styleMeta = CULTIST_STYLE_MAP[id];
+      const cycleAngle = st.travelDistance * 2.4 + t * (st.frozenInAwe ? 0.55 : 1.35);
+      const speedNorm =
+        st.clip === 'sprint' ? 1.0 : st.clip === 'creepy_walk' ? 0.52 : st.clip === 'crawl' ? 0.36 : 0.08;
+      const tension = st.frozenInAwe
+        ? 0.25
+        : st.strikeDelta !== null
+          ? 0.95
+          : st.anticipationHold > 0.01
+            ? 0.85
+            : 0.45;
+      evalStyleMotionMlp(
+        Math.sin(cycleAngle),
+        Math.cos(cycleAngle),
+        speedNorm,
+        styleMeta.style,
+        tension,
+        styleMeta.seed,
+        _motionRes,
+      );
+
+      const cSpine1 = actor.bones['Spine1'];
       const cSpine2 = actor.bones['Spine2'];
       const cHead = actor.bones['Head'];
+      const cRightShoulder = actor.bones['RightShoulder'];
+      const cRightArm = actor.bones['RightArm'];
+      const cRightForeArm = actor.bones['RightForeArm'];
+      const cRightHand = actor.bones['RightHand'];
+      const cLeftShoulder = actor.bones['LeftShoulder'];
+      const cLeftArm = actor.bones['LeftArm'];
+      const cLeftForeArm = actor.bones['LeftForeArm'];
+      const cLeftHand = actor.bones['LeftHand'];
 
-      if (cRightArm && st.anticipationHold > 0.01) {
-        _deltaQ.setFromAxisAngle(_axisX, -st.anticipationHold * 0.36);
-        cRightArm.quaternion.multiply(_deltaQ);
+      // Blend style residuals smoothly (damped during active IK strikes & frozen awe so swings stay crisp)
+      const isActiveStrike =
+        st.strikeDelta !== null && st.strikeDelta >= -1.35 && st.strikeDelta <= 0.72;
+      const styleGain = st.frozenInAwe || isActiveStrike ? 0.25 : 0.85;
+      if (cSpine2) {
+        _deltaQ.setFromAxisAngle(_axisX, _motionRes.spinePitch * styleGain);
+        cSpine2.quaternion.multiply(_deltaQ);
+        _deltaQ.setFromAxisAngle(_axisY, _motionRes.spineTwist * styleGain);
+        cSpine2.quaternion.multiply(_deltaQ);
+        _deltaQ.setFromAxisAngle(_axisZ, _motionRes.spineRoll * styleGain);
+        cSpine2.quaternion.multiply(_deltaQ);
+      }
+      if (cHead) {
+        _deltaQ.setFromAxisAngle(_axisZ, _motionRes.headTilt * styleGain);
+        cHead.quaternion.multiply(_deltaQ);
+        _deltaQ.setFromAxisAngle(_axisY, _motionRes.headTurn * styleGain);
+        cHead.quaternion.multiply(_deltaQ);
+      }
+      if (cLeftShoulder) {
+        _deltaQ.setFromAxisAngle(_axisZ, _motionRes.shoulderAsym * styleGain);
+        cLeftShoulder.quaternion.multiply(_deltaQ);
+      }
+      if (cRightShoulder) {
+        _deltaQ.setFromAxisAngle(_axisZ, -_motionRes.shoulderAsym * 0.65 * styleGain);
+        cRightShoulder.quaternion.multiply(_deltaQ);
+      }
+      if (cLeftArm && !st.frozenInAwe && !isActiveStrike) {
+        _deltaQ.setFromAxisAngle(_axisX, _motionRes.armSway * 0.65 * styleGain);
+        cLeftArm.quaternion.multiply(_deltaQ);
+      }
+      actor.root.position.y += _motionRes.hipDrop * styleGain;
+
+      // Reset hammer node to default hand-carry orientation every frame before world-space strike alignment
+      if (actor.hammerNode && actor.hammerRestQuat) {
+        actor.hammerNode.quaternion.copy(actor.hammerRestQuat);
       }
 
-      if (cRightArm && st.armRaise > 0.01) {
-        const raiseAngle = id === 'finisher' ? -1.52 * st.armRaise : -0.96 * st.armRaise;
-        _deltaQ.setFromAxisAngle(_axisX, raiseAngle);
-        cRightArm.quaternion.multiply(_deltaQ);
-        if (id === 'finisher') {
-          _deltaQ.setFromAxisAngle(_axisZ, -0.32 * st.armRaise);
-          cRightArm.quaternion.multiply(_deltaQ);
+      // ------------------------------------------------------------------------
+      // CLEAN WORLD-SPACE 2-BONE IK OVERHEAD HAMMER STRIKE (ALL HAMMERING CULTISTS!)
+      // ------------------------------------------------------------------------
+      if (isActiveStrike && st.strikeDelta !== null) {
+        const strikeIK = evaluateCleanHammerStrikeIK(
+          [actor.root.position.x, actor.root.position.y, actor.root.position.z],
+          st.rotationY,
+          [_liveCrownPos.x, _liveCrownPos.y, _liveCrownPos.z],
+          st.strikeDelta,
+          st.anticipationHold,
+        );
+        if (strikeIK.weight > 0.005) {
+          if (cSpine2) {
+            _deltaQ.setFromAxisAngle(_axisX, strikeIK.torsoPitch * strikeIK.weight);
+            cSpine2.quaternion.multiply(_deltaQ);
+          }
+          _ikTarget.set(strikeIK.handTarget[0], strikeIK.handTarget[1], strikeIK.handTarget[2]);
+          _ikPole.set(strikeIK.elbowPole[0], strikeIK.elbowPole[1], strikeIK.elbowPole[2]);
+          solveTwoBoneArmIK(
+            actor.root,
+            cRightArm,
+            cRightForeArm,
+            cRightHand,
+            _ikTarget,
+            _ikPole,
+            strikeIK.weight,
+          );
+          if (cRightHand) {
+            _deltaQ.setFromAxisAngle(_axisX, strikeIK.wristSnap * strikeIK.weight);
+            cRightHand.quaternion.multiply(_deltaQ);
+          }
+          // Align the forged iron hammer cleanly in the exact vertical strike plane (zero sideways twist!)
+          orientHammerWorld(
+            actor.hammerNode,
+            strikeIK.handleDirWorld,
+            strikeIK.headStrikeDirWorld,
+            strikeIK.weight,
+          );
         }
       }
 
-      // Shot 09: Weird One's arm reaches sharply around JL's head from behind to rip off the patti! (Refinement #7)
-      if (st.pattiRipReach > 0.01) {
-        if (cLeftArm) {
-          _deltaQ.setFromAxisAngle(_axisX, -1.42 * st.pattiRipReach);
-          cLeftArm.quaternion.multiply(_deltaQ);
-          _deltaQ.setFromAxisAngle(_axisZ, 0.32 * st.pattiRipReach);
-          cLeftArm.quaternion.multiply(_deltaQ);
+      // ------------------------------------------------------------------------
+      // BESPOKE SCREENPLAY ACTING BEATS 1, 2, 3 & 5 (REAL WORLD-SPACE 2-BONE IK!)
+      // ------------------------------------------------------------------------
+      // BEAT 1 (Shot 04 — Crawler): Left Hand IK physically carries & holds ONE nail right onto JL's scalp,
+      // then retracts cleanly down to his left side before the hammer slams that exact nail at t = 55.2s!
+      if (id === 'crawler' && beat1Crawler.nailVisible) {
+        const carryIn = THREE.MathUtils.smoothstep(t, 51.6, 53.2);
+        const retractU = THREE.MathUtils.smoothstep(t, 54.45, 54.96);
+        const ikWeight = carryIn * (1.0 - THREE.MathUtils.smoothstep(t, 55.05, 55.35));
+        if (ikWeight > 0.005) {
+          const fwdX = Math.sin(st.rotationY);
+          const fwdZ = Math.cos(st.rotationY);
+          const leftX = Math.cos(st.rotationY);
+          const leftZ = -Math.sin(st.rotationY);
+
+          // Scalp target: right at Justice Lady's crown dome (NOT floating 20cm above her head!)
+          const placeX = _liveCrownPos.x - 0.04;
+          const placeY = _liveCrownPos.y + 0.075;
+          const placeZ = _liveCrownPos.z + 0.025;
+          // Retract target: down beside Crawler's left waist clear of the incoming hammer swing!
+          const retX = actor.root.position.x + leftX * 0.34 + fwdX * 0.16;
+          const retY = actor.root.position.y + 1.06;
+          const retZ = actor.root.position.z + leftZ * 0.34 + fwdZ * 0.16;
+
+          _ikTarget.set(
+            THREE.MathUtils.lerp(placeX, retX, retractU),
+            THREE.MathUtils.lerp(placeY, retY, retractU),
+            THREE.MathUtils.lerp(placeZ, retZ, retractU),
+          );
+          _ikPole.set(
+            actor.root.position.x + leftX * 0.72 + fwdX * 0.18,
+            actor.root.position.y + 1.18,
+            actor.root.position.z + leftZ * 0.72 + fwdZ * 0.18,
+          );
+          solveTwoBoneArmIK(
+            actor.root,
+            cLeftArm,
+            cLeftForeArm,
+            cLeftHand,
+            _ikTarget,
+            _ikPole,
+            ikWeight,
+          );
+          const lIndex = actor.bones['LeftHandIndex1'];
+          const lThumb = actor.bones['LeftHandThumb1'];
+          if (lIndex) {
+            _deltaQ.setFromAxisAngle(_axisZ, 0.55 * beat1Crawler.pinchAmount * (1 - retractU));
+            lIndex.quaternion.multiply(_deltaQ);
+          }
+          if (lThumb) {
+            _deltaQ.setFromAxisAngle(_axisX, 0.48 * beat1Crawler.pinchAmount * (1 - retractU));
+            lThumb.quaternion.multiply(_deltaQ);
+          }
         }
+      }
+
+      // BEAT 2 (Shot 06-07 — Weird One): Hesitant trembling stick touch -> torso lean pushing awakened Eclipse orb
+      if (id === 'weird' && (beat2Weird.touchReach > 0.005 || beat2Weird.pushWeight > 0.005)) {
         if (cRightArm) {
-          _deltaQ.setFromAxisAngle(_axisX, -1.18 * st.pattiRipReach);
+          _deltaQ.setFromAxisAngle(
+            _axisX,
+            -(beat2Weird.touchReach * 1.15 + beat2Weird.pushWeight * 1.32) + beat2Weird.tremble,
+          );
           cRightArm.quaternion.multiply(_deltaQ);
         }
+        if (cRightForeArm) {
+          _deltaQ.setFromAxisAngle(_axisX, -beat2Weird.touchReach * 0.22 + beat2Weird.tremble * 1.5);
+          cRightForeArm.quaternion.multiply(_deltaQ);
+        }
+        if (cLeftArm && beat2Weird.pushWeight > 0.01) {
+          _deltaQ.setFromAxisAngle(_axisX, -beat2Weird.pushWeight * 1.05);
+          cLeftArm.quaternion.multiply(_deltaQ);
+        }
+        if (cSpine1 && beat2Weird.forwardLean > 0.01) {
+          _deltaQ.setFromAxisAngle(_axisX, beat2Weird.forwardLean * 0.36);
+          cSpine1.quaternion.multiply(_deltaQ);
+        }
+      }
+
+      // BEAT 3 (Shot 09 — Weird One): Stealth crouch behind JL + TRUE 2-BONE IK grabbing exact rear knot
+      // and yanking it visibly OUTWARD TO SCREEN-LEFT & UP so the billowing black cloth streams across the bright green sky!
+      if (id === 'weird' && t >= 136.5 && t <= 142.2) {
+        actor.root.position.y -= beat3WeirdPatti.crouchAmount * 0.14;
+        if (cSpine1) {
+          _deltaQ.setFromAxisAngle(
+            _axisX,
+            beat3WeirdPatti.crouchAmount * 0.24 - beat3WeirdPatti.recoilBack * 0.38,
+          );
+          cSpine1.quaternion.multiply(_deltaQ);
+        }
+        const grabIn = THREE.MathUtils.smoothstep(t, 137.3, 138.85);
+        const pullPhase = THREE.MathUtils.smoothstep(t, 139.12, 140.25);
+        const releaseOut = 1.0 - THREE.MathUtils.smoothstep(t, 140.45, 141.6);
+        const handIKWeight = grabIn * releaseOut;
+
+        if (handIKWeight > 0.005) {
+          const backX = -Math.sin(jlState.rotationY);
+          const backZ = -Math.cos(jlState.rotationY);
+          // Character's right side = viewer's screen-left when JL faces +Z toward camera!
+          const screenLeftX = -Math.cos(jlState.rotationY);
+          const screenLeftZ = Math.sin(jlState.rotationY);
+
+          // Left hand grabs rear knot, then yanks sharply OUTWARD TO SCREEN-LEFT & UP into clear sky silhouette!
+          _ikTarget.set(
+            _knotWorldPos.x + screenLeftX * (0.04 + pullPhase * 0.62) + backX * (pullPhase * 0.22),
+            _knotWorldPos.y + pullPhase * 0.16,
+            _knotWorldPos.z + screenLeftZ * (0.04 + pullPhase * 0.62) + backZ * (pullPhase * 0.22),
+          );
+          _ikPole.set(
+            actor.root.position.x + screenLeftX * 0.72 + backX * 0.18,
+            actor.root.position.y + 1.38,
+            actor.root.position.z + screenLeftZ * 0.72 + backZ * 0.18,
+          );
+          solveTwoBoneArmIK(
+            actor.root,
+            cLeftArm,
+            cLeftForeArm,
+            cLeftHand,
+            _ikTarget,
+            _ikPole,
+            handIKWeight,
+          );
+
+          // Right hand steadies the knot, then releases on recoil
+          const rightGrabWeight = grabIn * (1.0 - THREE.MathUtils.smoothstep(t, 139.35, 140.1));
+          if (rightGrabWeight > 0.005) {
+            _ikTarget.set(
+              _knotWorldPos.x - screenLeftX * 0.03 + backX * (pullPhase * 0.16),
+              _knotWorldPos.y - 0.01,
+              _knotWorldPos.z - screenLeftZ * 0.03 + backZ * (pullPhase * 0.16),
+            );
+            _ikPole.set(
+              actor.root.position.x - screenLeftX * 0.65 + backX * 0.2,
+              actor.root.position.y + 1.28,
+              actor.root.position.z - screenLeftZ * 0.65 + backZ * 0.2,
+            );
+            solveTwoBoneArmIK(
+              actor.root,
+              cRightArm,
+              cRightForeArm,
+              cRightHand,
+              _ikTarget,
+              _ikPole,
+              rightGrabWeight,
+            );
+          }
+        }
+        if (cHead && beat3WeirdPatti.recoilBack > 0.01) {
+          _deltaQ.setFromAxisAngle(_axisX, -beat3WeirdPatti.recoilBack * 0.34);
+          cHead.quaternion.multiply(_deltaQ);
+        }
+      }
+
+      // BEAT 5 (Shot 12 — Finisher): Crisp world-space 2-bone IK two-hand hammering pantomime toward Witness!
+      if (id === 'finisher' && !isActiveStrike) {
+        const gestureWeight = Math.max(beat5Finisher.leftNailRaise, beat5Finisher.rightHammerRaise);
+        finisherPinchedNail.visible = beat5Finisher.leftNailRaise > 0.08;
+        if (gestureWeight > 0.005) {
+          const fwdX = Math.sin(st.rotationY);
+          const fwdZ = Math.cos(st.rotationY);
+          const leftX = Math.cos(st.rotationY);
+          const leftZ = -Math.sin(st.rotationY);
+          const rightX = -leftX;
+          const rightZ = -leftZ;
+
+          // Left hand presents the pinched iron nail cleanly forward toward Witness at chest/shoulder height
+          const nailPtX = actor.root.position.x + fwdX * 0.56 + leftX * 0.10;
+          const nailPtY = actor.root.position.y + 1.40;
+          const nailPtZ = actor.root.position.z + fwdZ * 0.56 + leftZ * 0.10;
+
+          _ikTarget.set(nailPtX, nailPtY, nailPtZ);
+          _ikPole.set(
+            actor.root.position.x + leftX * 0.65 + fwdX * 0.15,
+            actor.root.position.y + 1.15,
+            actor.root.position.z + leftZ * 0.65 + fwdZ * 0.15,
+          );
+          solveTwoBoneArmIK(
+            actor.root,
+            cLeftArm,
+            cLeftForeArm,
+            cLeftHand,
+            _ikTarget,
+            _ikPole,
+            beat5Finisher.leftNailRaise,
+          );
+
+          // Right hand holds the properly-proportioned iron hammer cleanly ABOVE the nail in silhouette,
+          // tapping down twice onto the nail head!
+          const tapDrop = beat5Finisher.phantomTapOffset * 0.24;
+          const hammerW = Math.max(st.armRaise, beat5Finisher.rightHammerRaise);
+          _ikTarget.set(
+            actor.root.position.x + fwdX * 0.34 + rightX * 0.12,
+            nailPtY + 0.36 - tapDrop,
+            actor.root.position.z + fwdZ * 0.34 + rightZ * 0.12,
+          );
+          _ikPole.set(
+            actor.root.position.x + rightX * 0.72 + fwdX * 0.15,
+            actor.root.position.y + 1.44,
+            actor.root.position.z + rightZ * 0.72 + fwdZ * 0.15,
+          );
+          solveTwoBoneArmIK(
+            actor.root,
+            cRightArm,
+            cRightForeArm,
+            cRightHand,
+            _ikTarget,
+            _ikPole,
+            hammerW,
+          );
+          // Orient the forged iron hammer cleanly forward toward the pinched nail in crisp profile silhouette!
+          const tiltAngle = 0.85 - beat5Finisher.phantomTapOffset * 0.92; // Raised +49deg -> taps down to -4deg!
+          const cT = Math.cos(tiltAngle);
+          const sT = Math.sin(tiltAngle);
+          orientHammerWorld(
+            actor.hammerNode,
+            [fwdX * cT, sT, fwdZ * cT],
+            [fwdX * sT, -cT, fwdZ * sT],
+            hammerW,
+          );
+        }
+      } else if (cRightArm && st.armRaise > 0.01 && !isActiveStrike && id !== 'weird') {
+        _deltaQ.setFromAxisAngle(_axisX, -0.96 * st.armRaise);
+        cRightArm.quaternion.multiply(_deltaQ);
       }
 
       if (cSpine2) {
@@ -1279,35 +1773,152 @@ export function createFilmCharacters(
       }
 
       if (cHead && st.frozenInAwe) {
-        _deltaQ.setFromAxisAngle(_axisX, -0.16);
+        _deltaQ.setFromAxisAngle(_axisX, -0.14);
         cHead.quaternion.multiply(_deltaQ);
       }
     });
 
     // --------------------------------------------------------------------------
-    // 3. 8 DISTANT DARK PORTAL SILHOUETTES EMERGING IN SHOTS 11-12 (Refinement #7)
+    // PHYSICAL SINGLE NAIL PLACEMENT (Shot 04 — NO FAKE MID-AIR TELEPORTING!):
+    //  - t = 51.6..54.45s: Nail is PHYSICALLY HELD inside Crawler's IK-positioned LeftHand!
+    //  - t >= 54.45s: Nail stays pinned upright on her live crown dome (sharp tip touching scalp)
+    //    and drives 7.5cm deeper into her skull at exact hammer impact (55.2s)!
     // --------------------------------------------------------------------------
-    const showPortalSilhouettes = portalSilhouettesProgress > 0.005;
-    for (let i = 0; i < portalSilhouettes.length; i++) {
-      const sil = portalSilhouettes[i];
-      sil.root.visible = showPortalSilhouettes;
-      if (!showPortalSilhouettes) continue;
+    if (beat1Crawler.nailVisible && cultists.crawler.root.visible) {
+      crawlerPlacedNail.visible = true;
+      cultists.crawler.root.updateMatrixWorld(true);
+      const cLHand = cultists.crawler.bones['LeftHand'];
+      if (t < 54.45 && cLHand) {
+        // Physically clutched between Crawler's left fingers as his hand sets its tip onto her scalp!
+        cLHand.getWorldPosition(_crawlerHandPos);
+        crawlerPlacedNail.position.set(
+          _crawlerHandPos.x + 0.02,
+          _crawlerHandPos.y + 0.11,
+          _crawlerHandPos.z - 0.01,
+        );
+        const alignU = THREE.MathUtils.smoothstep(t, 52.4, 53.35);
+        crawlerPlacedNail.rotation.set(
+          THREE.MathUtils.lerp(Math.PI * 0.78, Math.PI, alignU),
+          0.22,
+          THREE.MathUtils.lerp(-0.22, 0.05, alignU),
+        );
+      } else {
+        // Seated physically upright on Justice Lady's scalp dome; hammer drives it 7.5cm down at t = 55.2s!
+        // Note: nail HEAD is at local y=0 and sharp TIP is at local y=+0.202 (inverted by rotX=PI -> tip at y-0.25)
+        _nailTargetPos.set(
+          _liveCrownPos.x - 0.02,
+          _liveCrownPos.y + 0.19 - beat1Crawler.hammeredDepth * 0.075,
+          _liveCrownPos.z + 0.015,
+        );
+        crawlerPlacedNail.position.copy(_nailTargetPos);
+        crawlerPlacedNail.rotation.set(Math.PI, 0.22, 0.05);
+      }
+    } else {
+      crawlerPlacedNail.visible = false;
+    }
 
-      const laneX = -5.8 + i * 1.65 + Math.sin(i * 3.7) * 0.45;
-      const stagger = (i % 4) * 0.14;
-      const localU = THREE.MathUtils.clamp((portalSilhouettesProgress - stagger * 0.45) / (1 - stagger * 0.45), 0, 1);
-      const zStart = -34.0 - (i % 3) * 2.2;
-      const zEnd = -16.5 - (i % 3) * 3.8;
-      const zCur = THREE.MathUtils.lerp(zStart, zEnd, localU);
-      const dist = Math.abs(zCur - zStart);
+    // --------------------------------------------------------------------------
+    // CONTINUOUS DEFORMING CLOTH-RIBBON PATTI UPDATE (Shot 09 — REAL PHYSICAL RIP!)
+    // --------------------------------------------------------------------------
+    const weirdLHand = cultists.weird.bones['LeftHand'];
+    if (cultists.weird.root.visible && weirdLHand && t >= 137.0 && t <= 145.0) {
+      cultists.weird.root.updateMatrixWorld(true);
+      weirdLHand.getWorldPosition(_weirdPullHandPos);
+    } else {
+      const backX = -Math.sin(jlState.rotationY);
+      const backZ = -Math.cos(jlState.rotationY);
+      _weirdPullHandPos.set(
+        _knotWorldPos.x + backX * 0.65,
+        _knotWorldPos.y,
+        _knotWorldPos.z + backZ * 0.65,
+      );
+    }
+    const pattiPullProgress = THREE.MathUtils.smoothstep(t, 139.12, 140.28);
+    const pattiDropProgress = THREE.MathUtils.smoothstep(t, 140.35, 143.4);
+    pattiRibbon.updateRibbon(
+      _liveHeadPos,
+      _liveHeadQuat,
+      _weirdPullHandPos,
+      pattiPullProgress,
+      pattiDropProgress,
+      t,
+    );
 
-      sil.root.position.set(laneX, 0, zCur);
-      sil.root.rotation.set(0, Math.sin(i * 2.1) * 0.08, 0);
+    // --------------------------------------------------------------------------
+    // 3. 10 CONFUSED ROAMING DARK PORTAL CULTISTS (Module 3 — Compiled `handwired` Crowd Brain!)
+    // --------------------------------------------------------------------------
+    const showPortalCrowd = portalSilhouettesProgress > 0.005;
+    if (showPortalCrowd) {
+      const crowdStates = evaluateConfusedCrowd(
+        t,
+        { x: jlState.position.x, z: jlState.position.z },
+        { x: cultStates.finisher.position.x, z: cultStates.finisher.position.z },
+        { x: cultStates.witness.position.x, z: cultStates.witness.position.z },
+        stepInsideCameraPos ? { x: stepInsideCameraPos.x, z: stepInsideCameraPos.z } : null,
+      );
 
-      const walkT = resolveClipTime(sil, 'creepy_walk', t, dist, null);
-      applyBlendedClips(sil, 'creepy_walk', walkT, null, 0, 0);
-      const corrY = computeGroundContactCorrectionY(sil.root, sil.bones, 0.0, sil.soleOffset);
-      sil.root.position.y += THREE.MathUtils.clamp(corrY, -0.45, 0.65);
+      for (let i = 0; i < portalSilhouettes.length; i++) {
+        const sil = portalSilhouettes[i];
+        const ag = crowdStates[i];
+        sil.root.visible = ag.visible;
+        if (!ag.visible) continue;
+
+        sil.root.position.set(ag.x, 0, ag.z);
+        sil.root.rotation.set(0, ag.headingYaw, 0);
+
+        const walkT = resolveClipTime(sil, 'creepy_walk', t, ag.travelDistance, null);
+        applyBlendedClips(sil, 'creepy_walk', walkT, null, 0, 0);
+        const corrY = computeGroundContactCorrectionY(sil.root, sil.bones, 0.0, sil.soleOffset);
+        sil.root.position.y += THREE.MathUtils.clamp(corrY, -0.45, 0.65);
+
+        // Layer `confused` personality gait MLP residuals + bewildered gaze + Step-Inside player stalking!
+        const cPhase = ag.travelDistance * 2.1 + t * 0.9 + ag.seed;
+        evalStyleMotionMlp(
+          Math.sin(cPhase),
+          Math.cos(cPhase),
+          THREE.MathUtils.clamp(ag.speed / 2.0, 0, 1),
+          'confused',
+          0.55 + ag.dreadFreeze * 0.35,
+          ag.seed,
+          _motionRes,
+        );
+
+        const sSpine2 = sil.bones['Spine2'];
+        const sHead = sil.bones['Head'];
+        const sNeck = sil.bones['Neck'];
+        const sRightArm = sil.bones['RightArm'];
+        const moveFactor = 1.0 - ag.dreadFreeze * 0.65;
+
+        if (sSpine2) {
+          _deltaQ.setFromAxisAngle(_axisX, _motionRes.spinePitch * moveFactor);
+          sSpine2.quaternion.multiply(_deltaQ);
+          _deltaQ.setFromAxisAngle(_axisY, _motionRes.spineTwist * moveFactor + ag.torsoPlayerTurn);
+          sSpine2.quaternion.multiply(_deltaQ);
+          _deltaQ.setFromAxisAngle(_axisZ, _motionRes.spineRoll * moveFactor);
+          sSpine2.quaternion.multiply(_deltaQ);
+        }
+        if (sNeck) {
+          _deltaQ.setFromAxisAngle(_axisY, ag.headYaw * 0.38);
+          sNeck.quaternion.multiply(_deltaQ);
+        }
+        if (sHead) {
+          _deltaQ.setFromAxisAngle(_axisY, ag.headYaw * 0.62 + _motionRes.headTurn * 0.45);
+          sHead.quaternion.multiply(_deltaQ);
+          _deltaQ.setFromAxisAngle(_axisX, ag.headPitch);
+          sHead.quaternion.multiply(_deltaQ);
+          _deltaQ.setFromAxisAngle(_axisZ, _motionRes.headTilt * 0.6);
+          sHead.quaternion.multiply(_deltaQ);
+        }
+        // When glancing down at their own hammer, lift hammer slightly in bewildered inspection
+        if (sRightArm && ag.gazeMode === 'own_hammer') {
+          _deltaQ.setFromAxisAngle(_axisX, -0.48);
+          sRightArm.quaternion.multiply(_deltaQ);
+        }
+      }
+    } else {
+      for (let i = 0; i < portalSilhouettes.length; i++) {
+        portalSilhouettes[i].root.visible = false;
+      }
     }
 
     // --------------------------------------------------------------------------
@@ -1409,8 +2020,9 @@ export function createFilmCharacters(
     cultStates,
     portalSilhouettesProgress,
     t,
+    stepInsideCameraPos,
   ) => {
-    originalUpdate(jlState, cultStates, portalSilhouettesProgress, t);
+    originalUpdate(jlState, cultStates, portalSilhouettesProgress, t, stepInsideCameraPos);
 
     // Record exact falling-nail water splash impacts for this timestamp
     activeNailImpulses.length = 0;

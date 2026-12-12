@@ -573,8 +573,8 @@ function computeCultists(t: number, jlState: JusticeLadyState): Record<CultistSt
   if (t >= 34 && t <= 65) {
     crawler.visible = true;
     const cStart: Vec3Tuple = { x: -7.8, y: 0, z: -2.0 };
-    const cArrive: Vec3Tuple = { x: -1.45, y: 0, z: -4.55 };
-    const cStrike: Vec3Tuple = { x: -0.92, y: 0, z: -4.55 };
+    const cArrive: Vec3Tuple = { x: -1.35, y: 0, z: -4.55 };
+    const cStrike: Vec3Tuple = { x: -0.66, y: 0, z: -4.74 };
     const cExit: Vec3Tuple = { x: -8.2, y: 0, z: -3.2 };
 
     if (t < 49.0) {
@@ -623,7 +623,7 @@ function computeCultists(t: number, jlState: JusticeLadyState): Record<CultistSt
   if (t >= 63 && t <= 76) {
     walker.visible = true;
     const wStart: Vec3Tuple = { x: 7.4, y: 0, z: -2.8 };
-    const wStrike: Vec3Tuple = { x: 0.96, y: 0, z: -4.55 };
+    const wStrike: Vec3Tuple = { x: 0.74, y: 0, z: -4.72 };
     const wExit: Vec3Tuple = { x: 8.5, y: 0, z: -6.2 };
     if (t < 69.2) {
       const u = smootherstep(63.5, 69.2, t);
@@ -662,7 +662,7 @@ function computeCultists(t: number, jlState: JusticeLadyState): Record<CultistSt
   if (t >= 72.5 && t <= 82.0) {
     sprinter.visible = true;
     const sStart: Vec3Tuple = { x: 0.35, y: 0, z: 14.0 };
-    const sStrike: Vec3Tuple = { x: 0.25, y: 0, z: -3.95 };
+    const sStrike: Vec3Tuple = { x: 0.18, y: 0, z: -4.34 };
     const sExit: Vec3Tuple = { x: -9.5, y: 0, z: -12.5 };
     if (t < 75.35) {
       const u = easeInOutCubic((t - 72.5) / 2.85);
@@ -771,8 +771,8 @@ function computeCultists(t: number, jlState: JusticeLadyState): Record<CultistSt
   if (t >= 127.8 && t <= 147.0) {
     relentlessA.visible = true;
     const rAStart: Vec3Tuple = { x: -8.5, y: 0, z: 5.8 };
-    const rAArrive: Vec3Tuple = { x: jlPos.x - 0.35, y: 0, z: jlPos.z + 1.0 };
-    const rASecond: Vec3Tuple = { x: jlPos.x + 0.25, y: 0, z: jlPos.z + 1.05 };
+    const rAArrive: Vec3Tuple = { x: jlPos.x - 0.28, y: 0, z: jlPos.z + 0.78 };
+    const rASecond: Vec3Tuple = { x: jlPos.x + 0.22, y: 0, z: jlPos.z + 0.80 };
     if (t < 129.25) {
       const u = smootherstep(127.8, 129.25, t);
       relentlessA.position = lerpVec3(rAStart, rAArrive, u);
@@ -803,7 +803,7 @@ function computeCultists(t: number, jlState: JusticeLadyState): Record<CultistSt
   if (t >= 131.5 && t <= 137.0) {
     relentlessB.visible = true;
     const rBStart: Vec3Tuple = { x: 3.5, y: 0, z: -4.5 };
-    const rBStrike: Vec3Tuple = { x: jlPos.x + 0.9, y: 0, z: jlPos.z - 0.85 };
+    const rBStrike: Vec3Tuple = { x: jlPos.x + 0.68, y: 0, z: jlPos.z - 0.62 };
     const u = smootherstep(131.5, 133.4, t);
     relentlessB.position = lerpVec3(rBStart, rBStrike, u);
     const faceJl = Math.atan2(jlPos.x - relentlessB.position.x, jlPos.z - relentlessB.position.z);
@@ -818,7 +818,7 @@ function computeCultists(t: number, jlState: JusticeLadyState): Record<CultistSt
   if (t >= 149.5 && t <= 180.0) {
     finisher.visible = true;
     const fStart: Vec3Tuple = { x: -8.0, y: 0, z: 5.8 };
-    const fStrike: Vec3Tuple = { x: jlPos.x - 0.85, y: 0, z: jlPos.z + 0.65 };
+    const fStrike: Vec3Tuple = { x: jlPos.x - 0.68, y: 0, z: jlPos.z + 0.48 };
     const fBack: Vec3Tuple = { x: -3.5, y: 0, z: 4.5 };
     if (t < 152.45) {
       const u = easeInOutCubic((t - 149.8) / 2.65);
@@ -899,22 +899,29 @@ function computeCamera(
       break;
     }
     case 2: {
-      // SHOT 02 (0:16-0:32): STARK CHIAROSCURO MACRO PORTRAIT (ANNY JL crown, tears, lips, nathni, taraazoo)
-      const angle = lerp(-0.56, 0.52, ease);
-      const radius = lerp(1.88, 1.62, ease);
-      const eyeY = lerp(1.74, 1.18, smootherstep(0.50, 0.96, u));
-      position = {
-        x: Math.sin(angle) * radius,
-        y: eyeY + 0.05,
-        z: -5.18 + Math.cos(angle) * radius,
-      };
-      target = {
-        x: lerp(0.0, 0.24, smootherstep(0.55, 0.95, u)),
-        y: lerp(1.68, 1.12, smootherstep(0.52, 0.96, u)),
-        z: -5.18,
-      };
-      fov = 33;
-      dofBlur = 0.72;
+      // SHOT 02 (0:16-0:32): TIGHT MACRO — wet tears under patti -> shivering dark lips & unfinished smile -> rack-focus to shivering Taraazoo pans
+      if (u < 0.34) {
+        // Macro on wet cheek tears glinting beneath black patti & nathni
+        const sub = smootherstep(0.0, 0.34, u);
+        position = lerpVec3({ x: -0.68, y: 1.79, z: -3.72 }, { x: -0.22, y: 1.75, z: -3.84 }, sub);
+        target = lerpVec3({ x: -0.02, y: 1.72, z: -5.12 }, { x: 0.0, y: 1.67, z: -5.10 }, sub);
+        fov = lerp(30, 27, sub);
+        dofBlur = 0.78;
+      } else if (u < 0.72) {
+        // Intimate drift across shivering dark lips & heartbreaking asymmetric unfinished smile (t = 22.0..27.5s)
+        const sub = smootherstep(0.34, 0.72, u);
+        position = lerpVec3({ x: -0.22, y: 1.75, z: -3.84 }, { x: 0.48, y: 1.66, z: -3.78 }, sub);
+        target = lerpVec3({ x: 0.0, y: 1.67, z: -5.10 }, { x: 0.02, y: 1.61, z: -5.08 }, sub);
+        fov = lerp(27, 29, sub);
+        dofBlur = 0.80;
+      } else {
+        // Slow descending rack-focus down to the inseparable iron Taraazoo pans shivering on her left side
+        const sub = smootherstep(0.72, 1.0, u);
+        position = lerpVec3({ x: 0.48, y: 1.66, z: -3.78 }, { x: 0.96, y: 1.12, z: -3.65 }, sub);
+        target = lerpVec3({ x: 0.02, y: 1.61, z: -5.08 }, { x: 0.28, y: 1.04, z: -5.12 }, sub);
+        fov = lerp(29, 34, sub);
+        dofBlur = 0.68;
+      }
       break;
     }
     case 3: {
@@ -933,26 +940,36 @@ function computeCamera(
       break;
     }
     case 4: {
-      // SHOT 04 (0:48-1:04): Visceral low-angle OTS of the First Strike (Jhatka)
-      position = lerpVec3({ x: 1.55, y: 1.24, z: -2.35 }, { x: 1.28, y: 1.48, z: -2.95 }, ease);
-      target = lerpVec3({ x: -0.38, y: 1.62, z: -5.12 }, { x: -0.10, y: 1.72, z: -5.16 }, ease);
-      fov = lerp(40, 34, smootherstep(0.34, 0.50, u));
-      roll = strikeImpulse * -0.048;
-      dofBlur = 0.42;
+      // SHOT 04 (0:48-1:04): Intimate 50mm side-profile on Crawler's left fingers placing single nail (52.2..54.5s) -> tighten for visceral skull jhatka (55.2s)
+      if (u < 0.36) {
+        const sub = smootherstep(0.0, 0.36, u);
+        position = lerpVec3({ x: 1.72, y: 1.38, z: -2.95 }, { x: 1.36, y: 1.66, z: -3.72 }, sub);
+        target = lerpVec3({ x: -0.45, y: 1.60, z: -5.08 }, { x: -0.18, y: 1.76, z: -5.12 }, sub);
+        fov = lerp(38, 33, sub);
+        dofBlur = 0.46;
+      } else {
+        const sub = smootherstep(0.36, 1.0, u);
+        position = lerpVec3({ x: 1.36, y: 1.66, z: -3.72 }, { x: 1.16, y: 1.54, z: -3.30 }, sub);
+        target = lerpVec3({ x: -0.18, y: 1.76, z: -5.12 }, { x: -0.06, y: 1.68, z: -5.16 }, sub);
+        fov = lerp(33, 30, smootherstep(0.0, 0.32, sub));
+        dofBlur = 0.52;
+      }
+      roll = strikeImpulse * -0.052;
       break;
     }
     case 5: {
-      // SHOT 05 (1:04-1:22): Walker tracking -> Sprinter whip-pan -> Soaring 15.5m Central Atrium Crane (ZERO CLIP!)
+      // SHOT 05 (1:04-1:22): Overlap Gentle Walker's serene exit in frame with Sprinter's sudden charge down central fissure -> 15.5m Atrium Crane (ZERO CLIP!)
       if (u < 0.36) {
         const sub = smootherstep(0, 0.36, u);
-        position = lerpVec3({ x: 4.1, y: 1.35, z: -0.4 }, { x: 2.2, y: 1.45, z: -1.8 }, sub);
-        target = lerpVec3({ x: 4.0, y: 1.4, z: -3.8 }, { x: 0.35, y: 1.4, z: -4.9 }, sub);
+        position = lerpVec3({ x: 3.9, y: 1.38, z: -0.5 }, { x: 2.15, y: 1.46, z: -1.75 }, sub);
+        target = lerpVec3({ x: 3.6, y: 1.42, z: -3.8 }, { x: 0.45, y: 1.44, z: -4.85 }, sub);
         fov = 40;
       } else if (u < 0.68) {
+        // Whip-frame catching Walker drifting serenely off right while Sprinter charges dead-center down the fissure!
         const sub = smootherstep(0.36, 0.68, u);
-        position = lerpVec3({ x: -2.1, y: 0.92, z: 6.2 }, { x: -1.7, y: 1.28, z: -1.4 }, sub);
-        target = lerpVec3({ x: 0.25, y: 1.32, z: 3.0 }, { x: 0.1, y: 1.42, z: -4.9 }, sub);
-        fov = 48;
+        position = lerpVec3({ x: -1.95, y: 0.96, z: 6.4 }, { x: -1.55, y: 1.30, z: -1.45 }, sub);
+        target = lerpVec3({ x: 0.85, y: 1.34, z: 2.2 }, { x: 0.10, y: 1.44, z: -4.95 }, sub);
+        fov = lerp(49, 44, sub);
       } else {
         // Ascending crane strictly inside x = 0 central 15.5m recessed light-well chasm!
         const sub = smootherstep(0.68, 1.0, u);
@@ -1002,24 +1019,26 @@ function computeCamera(
       break;
     }
     case 9: {
-      // SHOT 09 (2:16-2:30): Chiaroscuro close-up on JL's front/3-quarter face while Weird One's arm enters behind her to rip the patti!
+      // SHOT 09 (2:16-2:30): Front 3/4 chiaroscuro close-up — screaming jaw & unveiled face crisply lit while Weird One slips visibly behind her shoulder to rip patti (139.2s)!
       const faceYaw = jlState.rotationY;
-      const orbitOffset = lerp(-0.34, 0.24, smootherstep(0, 0.65, u));
+      const orbitOffset = lerp(-0.44, 0.16, smootherstep(0.0, 0.72, u));
       const camYaw = faceYaw + orbitOffset;
-      const dist = lerp(2.55, 1.55, smootherstep(0.35, 1.0, u));
+      const dist = lerp(2.35, 1.48, smootherstep(0.24, 1.0, u));
       position = {
         x: jlPos.x + Math.sin(camYaw) * dist,
-        y: lerp(1.48, 1.52, u),
+        y: lerp(1.44, 1.50, u),
         z: jlPos.z + Math.cos(camYaw) * dist,
       };
+      // Frame slight lead behind her right shoulder during 0..0.38 so Weird One's crouched hands are clearly visible!
+      const behindOffset = (1.0 - smootherstep(0.22, 0.45, u)) * 0.22;
       target = {
-        x: jlPos.x,
-        y: 1.40,
-        z: jlPos.z,
+        x: jlPos.x - Math.sin(faceYaw) * behindOffset,
+        y: lerp(1.42, 1.38, smootherstep(0.25, 0.85, u)),
+        z: jlPos.z - Math.cos(faceYaw) * behindOffset,
       };
-      fov = lerp(38, 31, smootherstep(0.40, 1.0, u));
+      fov = lerp(37, 30, smootherstep(0.28, 1.0, u));
       roll = Math.sin(t * 28.0) * 0.024 * screamIntensity;
-      dofBlur = 0.55;
+      dofBlur = 0.56;
       break;
     }
     case 10: {
@@ -1047,34 +1066,33 @@ function computeCamera(
       break;
     }
     case 11: {
-      // SHOT 11 (2:44-2:54): Dead silence — locked eyes + 8 distant silhouettes stepping from the foggy Dark Portal!
-      if (u < 0.34) {
-        const sub = smootherstep(0, 0.34, u);
-        position = lerpVec3({ x: 1.3, y: 1.65, z: 6.5 }, { x: 0.85, y: 1.66, z: 6.0 }, sub);
-        target = { x: -3.5, y: 1.75, z: 4.5 };
-        fov = 34;
-        dofBlur = 0.42;
-      } else if (u < 0.66) {
-        const sub = smootherstep(0.34, 0.66, u);
-        position = lerpVec3({ x: -3.8, y: 1.65, z: 3.5 }, { x: -3.1, y: 1.66, z: 3.9 }, sub);
-        target = { x: 0.8, y: 1.75, z: 5.2 };
-        fov = 34;
-        dofBlur = 0.42;
+      // SHOT 11 (2:44-2:54): Restless floating handheld dolly weaving through the 10 confused roaming cultists around her crimson corpse -> lock onto Finisher & Witness eye-lock!
+      const handheldX = Math.sin(t * 1.45) * 0.16 + Math.cos(t * 2.7) * 0.06;
+      const handheldY = Math.sin(t * 1.9) * 0.055;
+      if (u < 0.54) {
+        const sub = smootherstep(0.0, 0.54, u);
+        const basePos = lerpVec3({ x: 2.4, y: 1.42, z: 7.4 }, { x: -2.6, y: 1.38, z: 8.6 }, sub);
+        position = { x: basePos.x + handheldX, y: basePos.y + handheldY, z: basePos.z };
+        target = lerpVec3({ x: -2.0, y: 0.72, z: -2.5 }, { x: -1.4, y: 1.52, z: -4.5 }, sub);
+        fov = lerp(44, 41, sub);
+        roll = Math.sin(t * 1.15) * 0.016;
+        dofBlur = 0.24;
       } else {
-        // Wide tense two-shot holding BOTH cultists locking eyes for 3.4s while Dark Portal silhouettes emerge behind them!
-        const sub = smootherstep(0.66, 1.0, u);
-        position = lerpVec3({ x: -1.1, y: 1.38, z: 9.8 }, { x: -1.35, y: 1.32, z: 9.0 }, sub);
-        target = { x: -1.35, y: 1.55, z: -2.0 };
-        fov = 42;
-        dofBlur = 0.18;
+        // Settle into stark silent two-shot locking BOTH Finisher (-3.5, 4.5) and Witness (0.8, 5.2) with roaming crowd behind!
+        const sub = smootherstep(0.54, 1.0, u);
+        const basePos = lerpVec3({ x: -2.6, y: 1.38, z: 8.6 }, { x: -1.15, y: 1.36, z: 9.8 }, sub);
+        position = { x: basePos.x + handheldX * (1 - sub), y: basePos.y + handheldY * (1 - sub), z: basePos.z };
+        target = lerpVec3({ x: -1.4, y: 1.52, z: -4.5 }, { x: -1.35, y: 1.62, z: 2.2 }, sub);
+        fov = lerp(41, 40, sub);
+        dofBlur = 0.20;
       }
       break;
     }
     case 12: {
-      // SHOT 12 (2:54-3:00): Hero low-angle frame — Finisher solemnly raises hammer against dying eclipse & emerging silhouettes
-      position = lerpVec3({ x: -1.0, y: 0.92, z: 8.6 }, { x: -1.45, y: 0.98, z: 7.4 }, ease);
-      target = lerpVec3({ x: -3.4, y: 1.75, z: 2.8 }, { x: -3.3, y: 2.18, z: 2.5 }, ease);
-      fov = 40;
+      // SHOT 12 (2:54-3:00): Tight devastating hero frame — BOTH Finisher's two-hand hammering gesture & Witness's motionless mask against dying eclipse & bewildered crowd!
+      position = lerpVec3({ x: -0.65, y: 1.16, z: 10.2 }, { x: -1.15, y: 1.12, z: 8.85 }, ease);
+      target = lerpVec3({ x: -1.45, y: 1.68, z: 4.1 }, { x: -1.55, y: 1.78, z: 3.6 }, ease);
+      fov = lerp(39, 34, ease);
       dofBlur = 0.22;
       break;
     }

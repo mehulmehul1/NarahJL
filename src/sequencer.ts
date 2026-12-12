@@ -6,6 +6,8 @@ import type { FilmCharacters } from './characters';
 import type { SpatialFilmAudio } from './audio';
 import type { FluidImpulse, HandwiredNeuralFluid } from './neural/handwiredFluid';
 import type { RadianceCascades3D } from './neural/radianceCascades3D';
+import { evaluateCoupledSpineJhatka } from './neural/neuralMotion';
+import { evaluateJusticeLadyFacialState } from './neural/facialRig';
 
 export interface SequencerVisualFlags {
   whiteLiminal: boolean;
@@ -120,6 +122,23 @@ export function createFilmSequencer(
     uniforms.uFocusDistance.value = frame.camera.focusDistance;
     uniforms.uCutToBlack.value = flags.stepInside ? 0.0 : frame.grade.cutToBlack;
 
+    // Module 2: Deterministic micro-facial expression uniforms (breath flare, lip shiver, unfinished smile, jaw open, eye squint)
+    const coupledSpine = evaluateCoupledSpineJhatka(
+      frame.t,
+      frame.justiceLady.dead,
+      frame.justiceLady.screamIntensity,
+    );
+    const facial = evaluateJusticeLadyFacialState(
+      frame.t,
+      frame.justiceLady,
+      coupledSpine.hyperventilation,
+    );
+    uniforms.uJlBreathFlare.value = facial.breathFlare;
+    uniforms.uJlLipShiver.value = facial.lipShiver;
+    uniforms.uJlUnfinishedSmile.value = facial.unfinishedSmile;
+    uniforms.uJlJawOpen.value = facial.jawOpen;
+    uniforms.uJlEyeSquint.value = facial.eyeSquint;
+
     // 2. Update Directed Camera (unless exploring in Step-Inside mode)
     if (!flags.stepInside) {
       _targetPos.set(frame.camera.position.x, frame.camera.position.y, frame.camera.position.z);
@@ -151,6 +170,7 @@ export function createFilmSequencer(
       frame.cultists,
       frame.world.portalSilhouettesProgress,
       frame.t,
+      flags.stepInside ? camera.position : null,
     );
     characters.getJusticeLadyCrownWorldPos(_crownWorldPos);
     world.update(

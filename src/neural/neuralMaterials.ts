@@ -54,6 +54,10 @@ import {
   NTC_WHITE_LIMINAL_WEIGHTS,
   type NtcLoadedMaterial,
 } from './ntcDecoder';
+import {
+  createJusticeLadyFacialPositionNode,
+  type FaceAnchorBounds,
+} from './facialRig';
 import type { RadianceCascades3D } from './radianceCascades3D';
 import type { SlicedPbrSet } from '../assets';
 import type { FilmUniforms } from '../shaders';
@@ -902,6 +906,8 @@ export function createHybridSkinnedCharcoalMaterial(
     sheenRoughness?: number;
     ntcMat?: NtcLoadedMaterial | null;
     rc3d?: RadianceCascades3D;
+    /** Optional bind-pose facial anchor bounds (passed ONLY for ANNY Justice Lady skin mesh). */
+    facialAnchors?: FaceAnchorBounds;
   } = {},
 ): THREE.MeshStandardNodeMaterial {
   const tintHex = options.tintHex ?? 0x3a3b40;
@@ -969,6 +975,16 @@ export function createHybridSkinnedCharcoalMaterial(
     0.96,
   );
   mat.normalNode = bumpMap(charHeight, mix(float(0.026), float(0.044), u.uNeuralMix));
+
+  // Module 2: Apply audio/emotion-driven bind-pose micro-facial displacement ONLY on Justice Lady's skin mesh
+  if (options.facialAnchors) {
+    mat.positionNode = createJusticeLadyFacialPositionNode(
+      positionLocal,
+      restPos,
+      u,
+      options.facialAnchors,
+    );
+  }
   return mat;
 }
 

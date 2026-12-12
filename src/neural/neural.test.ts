@@ -51,6 +51,31 @@ import {
   octahedralDecodeCPU,
   octahedralEncodeCPU,
 } from './radianceCascades3D';
+import {
+  STYLE_MOTION_MLP_PARAM_COUNT,
+  evalStyleMotionMlp,
+  evaluateCoupledSpineJhatka,
+  evaluateCrawlerNailPlacement,
+  evaluateWeirdSphereTouchPush,
+  evaluateWeirdPattiRip,
+  evaluateJlRisePointCollapse,
+  evaluateFinisherTwoHandGesture,
+  type CultistStyleId,
+} from './neuralMotion';
+import {
+  DEFAULT_JL_FACE_ANCHORS,
+  evaluateJusticeLadyFacialState,
+  evaluateFacialRegionWeightsCPU,
+} from './facialRig';
+import {
+  CONFUSED_CROWD_COUNT,
+  CONFUSED_CROWD_PARAM_COUNT,
+  evaluateConfusedCrowd,
+} from './confusedCrowd';
+import {
+  solveTwoBoneElbowPoint,
+  evaluateCleanHammerStrikeIK,
+} from './ikMotion';
 
 test('all neural material profiles are compact (< 1 KB / 80 params each) and bounded', () => {
   assert.equal(ALL_NEURAL_MATERIAL_PROFILES.length, 10);
@@ -330,5 +355,198 @@ test('3D Radiance Cascades bounds, packed 2D atlas geometry, bounce gain, and oc
     assert.ok(err < 1e-5, `Octahedral round-trip error ${err} too large for [${ux},${uy},${uz}]`);
   }
 });
+
+test('neuralMotion: 8->8->8 style MLP stays bounded across all 6 cultist styles and distinguishes personalities', () => {
+  assert.equal(STYLE_MOTION_MLP_PARAM_COUNT, 144);
+  const styles: CultistStyleId[] = [
+    'crawler',
+    'walker',
+    'sprinter',
+    'weird',
+    'relentless',
+    'confused',
+  ];
+  const outputs = new Map<CultistStyleId, ReturnType<typeof evalStyleMotionMlp>>();
+  for (const st of styles) {
+    const r = evalStyleMotionMlp(0.5, 0.866, 0.7, st, 0.65, 1.7);
+    outputs.set(st, r);
+    for (const [k, v] of Object.entries(r)) {
+      assert.ok(Number.isFinite(v), `${st}.${k} must be finite`);
+      assert.ok(Math.abs(v) < 0.35, `${st}.${k}=${v} must stay physically bounded`);
+    }
+  }
+  const sprinter = outputs.get('sprinter')!;
+  const walker = outputs.get('walker')!;
+  assert.ok(
+    Math.abs(sprinter.spinePitch - walker.spinePitch) > 0.05,
+    'Sprinter and Gentle Walker must produce distinct torso pitch signatures',
+  );
+});
+
+test('neuralMotion: coupled cervical-spine jhatka, anticipatory hyperventilation, and all 5 acting beats', () => {
+  // Anticipatory hyperventilation ramps before first strike (t = 55.2s)
+  const preCalm = evaluateCoupledSpineJhatka(50.0, false, 0);
+  const preFear = evaluateCoupledSpineJhatka(54.9, false, 0);
+  assert.ok(preFear.hyperventilation > 0.75 && preFear.hyperventilation > preCalm.hyperventilation);
+
+  // Propagating coupled impact wave after strike at 55.2s
+  const atImpact = evaluateCoupledSpineJhatka(55.25, false, 0);
+  const waveMid = evaluateCoupledSpineJhatka(55.42, false, 0);
+  const settled = evaluateCoupledSpineJhatka(58.0, false, 0);
+  assert.ok(atImpact.headPitch > 0.25, 'Immediate head jhatka whip must fire on impact');
+  assert.ok(waveMid.spine2Pitch > 0.04, 'Impact wave must propagate into thoracic Spine2');
+  assert.ok(Math.abs(waveMid.taraazooWave) > 0.02, 'Impact wave must excite Taraazoo chain');
+  assert.ok(Math.abs(settled.headPitch) < 0.02, 'Coupled wave must damp back to stillness');
+
+  // Beat 1: Crawler two-finger nail placement
+  const b1Place = evaluateCrawlerNailPlacement(53.6);
+  const b1Pause = evaluateCrawlerNailPlacement(54.5);
+  const b1Driven = evaluateCrawlerNailPlacement(55.4);
+  assert.equal(b1Place.nailVisible, true);
+  assert.ok(b1Place.reachWeight > 0.5 && b1Pause.nailLerpToCrown > 0.9 && b1Driven.hammeredDepth > 0.8);
+
+  // Beat 2: Weird One stick touch + Eclipse push
+  const b2Touch = evaluateWeirdSphereTouchPush(98.0);
+  const b2Push = evaluateWeirdSphereTouchPush(108.0);
+  assert.ok(b2Touch.touchReach > 0.85 && b2Push.pushWeight > 0.75);
+
+  // Beat 3: Weird One stealth crouch + patti rip + 38Hz recoil
+  const b3Rip = evaluateWeirdPattiRip(139.0);
+  const b3Recoil = evaluateWeirdPattiRip(139.8);
+  assert.ok(b3Rip.leftReach > 0.7 && b3Recoil.recoilBack > 0.5);
+
+  // Beat 4: JL throne rise weight-shift & dead-drop collapse
+  const b4Rise = evaluateJlRisePointCollapse(120.2, 0.5, 0.4, false);
+  const b4Dead = evaluateJlRisePointCollapse(155.0, 1.0, 0.0, true);
+  assert.ok(b4Rise.torsoForwardShift > 0.2 && b4Dead.collapseWeight > 0.8);
+
+  // Beat 5: Finisher two-hand hammering pantomime with TWO distinct phantom taps before cut to black
+  const tap1 = evaluateFinisherTwoHandGesture(175.55);
+  const valley = evaluateFinisherTwoHandGesture(176.02);
+  const tap2 = evaluateFinisherTwoHandGesture(176.50);
+  assert.ok(tap1.leftNailRaise > 0.85 && tap2.rightHammerRaise > 0.9);
+  assert.ok(
+    tap1.phantomTapOffset > 0.65 && tap2.phantomTapOffset > 0.75 && valley.phantomTapOffset < 0.35,
+    'Finisher pantomime must perform two distinct slow phantom downward tapping beats',
+  );
+});
+
+test('facialRig: zero-NaN bind-pose Gaussian weights isolate 88 crown nails and drive Shot 02 smile & Shot 09 jaw scream', () => {
+  // Crown vertex above crownSafeMaxY MUST receive 0 facial displacement weight
+  const crownW = evaluateFacialRegionWeightsCPU([0.0, 1.59, 0.04], DEFAULT_JL_FACE_ANCHORS);
+  assert.equal(crownW.crownGuard, 0);
+  assert.equal(crownW.jawWeight, 0);
+  assert.equal(crownW.lipWeight, 0);
+
+  // Front jaw & mouth vertices receive smooth finite non-zero weights
+  const jawW = evaluateFacialRegionWeightsCPU(DEFAULT_JL_FACE_ANCHORS.jawCenter, DEFAULT_JL_FACE_ANCHORS);
+  assert.ok(Number.isFinite(jawW.jawWeight) && jawW.jawWeight > 0.5);
+
+  // Shot 02 unfinished smile peaks around t=24.5s and collapses before first strike
+  const shot02Smile = evaluateJusticeLadyFacialState(
+    24.5,
+    { dead: false, breathPhase: 0.6, lipTremble: 0.5, screamIntensity: 0, pattiDetached: false },
+    0,
+  );
+  const postSmileCollapse = evaluateJusticeLadyFacialState(
+    29.0,
+    { dead: false, breathPhase: 0.6, lipTremble: 0.5, screamIntensity: 0, pattiDetached: false },
+    0,
+  );
+  assert.ok(shot02Smile.unfinishedSmile > 0.5, 'Unfinished smile must peak gently in Shot 02');
+  assert.ok(postSmileCollapse.unfinishedSmile < 0.05, 'Unfinished smile must collapse sharply before first strike');
+
+  // Shot 09 wide unhinged silent shout + unveiled brow tension
+  const shot09Scream = evaluateJusticeLadyFacialState(
+    141.0,
+    { dead: false, breathPhase: 0.8, lipTremble: 1.0, screamIntensity: 0.95, pattiDetached: true },
+    0.1,
+  );
+  assert.ok(shot09Scream.jawOpen > 0.65, 'Shot 09 silent shout must open jaw wide');
+  assert.ok(shot09Scream.eyeSquint > 0.65, 'Unveiled Shot 09 face must exhibit intense brow/eye squint');
+});
+
+test('confusedCrowd: 120-param handwired MLP drives 10 distinct non-collinear cultists with deterministic scrub replay & Step-Inside reactivity', () => {
+  assert.equal(CONFUSED_CROWD_COUNT, 10);
+  assert.equal(CONFUSED_CROWD_PARAM_COUNT, 120);
+
+  const corpse = { x: -2.4, z: 3.0 };
+  const finisher = { x: -3.5, z: 4.5 };
+  const witness = { x: 0.8, z: 5.2 };
+
+  const passA = evaluateConfusedCrowd(170.4, corpse, finisher, witness, null);
+  // Scrub backward then forward to verify 100% deterministic replay
+  evaluateConfusedCrowd(164.0, corpse, finisher, witness, null);
+  const passB = evaluateConfusedCrowd(170.4, corpse, finisher, witness, null);
+  assert.deepEqual(passA, passB, 'Confused crowd trajectories must be 100% scrub-deterministic');
+  assert.equal(passA.length, 10);
+
+  // Verify 10 distinct non-collinear paths (no parallel Z-lane clone headings)
+  const headings = passA.map((a) => Math.round(a.headingYaw * 100) / 100);
+  const uniqueHeadings = new Set(headings);
+  assert.ok(uniqueHeadings.size >= 6, `Expected organic dispersed headings, got ${uniqueHeadings.size} unique`);
+  const minX = Math.min(...passA.map((a) => a.x));
+  const maxX = Math.max(...passA.map((a) => a.x));
+  assert.ok(maxX - minX > 8.0, 'Confused crowd must disperse organically across the mirror sea');
+
+  // Verify live [E] Step Inside player stalking reactivity
+  const firstAgent = passA[0];
+  const nearPlayer = { x: firstAgent.x + 2.5, z: firstAgent.z + 1.2 };
+  const reactive = evaluateConfusedCrowd(170.4, corpse, finisher, witness, nearPlayer);
+  assert.equal(reactive[0].gazeMode, 'player');
+  assert.notEqual(reactive[0].headYaw, passA[0].headYaw);
+});
+
+test('ikMotion: analytical 2-bone elbow solver conserves exact bone lengths across targets & poles', () => {
+  const cases: Array<{
+    shoulder: [number, number, number];
+    target: [number, number, number];
+    pole: [number, number, number];
+    len1: number;
+    len2: number;
+  }> = [
+    { shoulder: [0, 1.4, 0], target: [0.25, 1.55, 0.35], pole: [0.6, 1.2, 0.1], len1: 0.31, len2: 0.28 },
+    { shoulder: [-0.2, 1.1, -5.0], target: [-0.15, 0.85, -5.25], pole: [-0.7, 0.9, -5.4], len1: 0.30, len2: 0.27 },
+    { shoulder: [0.6, 1.5, -4.6], target: [0.0, 2.2, -4.9], pole: [1.1, 1.5, -4.5], len1: 0.32, len2: 0.30 },
+  ];
+
+  for (const c of cases) {
+    const { elbow, clampedTarget } = solveTwoBoneElbowPoint(c.shoulder, c.target, c.pole, c.len1, c.len2);
+    const d1 = Math.hypot(
+      elbow[0] - c.shoulder[0],
+      elbow[1] - c.shoulder[1],
+      elbow[2] - c.shoulder[2],
+    );
+    const d2 = Math.hypot(
+      clampedTarget[0] - elbow[0],
+      clampedTarget[1] - elbow[1],
+      clampedTarget[2] - elbow[2],
+    );
+    assert.ok(Math.abs(d1 - c.len1) < 1e-5, `Upper arm length mismatch: ${d1} vs ${c.len1}`);
+    assert.ok(Math.abs(d2 - c.len2) < 1e-5, `Forearm length mismatch: ${d2} vs ${c.len2}`);
+  }
+});
+
+test('ikMotion: clean overhead hammer strike raises above crown, strikes cleanly on impact, rebounds, and zeroes outside window', () => {
+  const actorPos: [number, number, number] = [-0.66, 0, -4.74];
+  const crown: [number, number, number] = [0.0, 1.38, -5.0];
+  const yaw = Math.atan2(crown[0] - actorPos[0], crown[2] - actorPos[2]);
+
+  const before = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, -1.5, 0);
+  const windUp = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, -0.45, 0.8);
+  const impact = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, 0.0, 0);
+  const rebound = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, 0.06, 0);
+  const after = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, 0.9, 0);
+
+  assert.equal(before.weight, 0);
+  assert.equal(after.weight, 0);
+  assert.ok(windUp.weight > 0.9 && windUp.handTarget[1] > crown[1] + 0.45, 'Wind-up hand must rise cleanly overhead above crown');
+  assert.ok(impact.weight > 0.9 && impact.handTarget[1] < windUp.handTarget[1] - 0.35, 'Impact must swing cleanly down onto crown');
+  assert.ok(Math.abs(impact.handTarget[1] - (crown[1] + 0.18)) < 0.03, 'Impact hand height must align squarely with crown nail');
+  assert.ok(impact.headStrikeDirWorld[1] < -0.9, 'At exact impact, hammer iron face must strike straight downward onto nail head');
+  assert.ok(rebound.handTarget[1] > impact.handTarget[1], 'Impact must exhibit damped upward rebound off nail head');
+});
+
+
 
 

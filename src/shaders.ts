@@ -95,6 +95,15 @@ export function createFilmUniforms() {
     /** 0 = Final Cinema, 1 = Raw 3D Radiance Cascades GI Only, 2 = NTC Decoded Normals & Height */
     uDebugMode: uniform(0.0),
     uGiIntensity: uniform(0.72),
+    /** Module 2: Audio/Emotion-Driven Neural Micro-Facial Displacement uniforms (ANNY Justice Lady ONLY) */
+    uJlBreathFlare: uniform(0.0),
+    uJlLipShiver: uniform(0.0),
+    uJlUnfinishedSmile: uniform(0.0),
+    uJlJawOpen: uniform(0.0),
+    uJlEyeSquint: uniform(0.0),
+    uJlHeadRight: uniform(new THREE.Vector3(1, 0, 0)),
+    uJlHeadUp: uniform(new THREE.Vector3(0, 1, 0)),
+    uJlHeadForward: uniform(new THREE.Vector3(0, 0, 1)),
   };
 }
 
