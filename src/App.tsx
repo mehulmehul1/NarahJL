@@ -1,0 +1,509 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Eye,
+  Film,
+  Compass,
+  Sun,
+  Video,
+  Download,
+  ChevronDown,
+  ChevronUp,
+  Maximize2,
+} from 'lucide-react';
+import { mountJusticeLadyFilm, type FilmController, type FilmHudSnapshot } from './filmApp';
+import { FILM_DURATION, SHOTS, formatTimecode } from './timeline';
+
+const INITIAL_HUD: FilmHudSnapshot = {
+  loaded: false,
+  loadProgress: 0,
+  loadLabel: 'Initializing WebGPU cinema stage...',
+  rendererBackend: 'WebGL2',
+  time: 0,
+  playing: true,
+  speed: 1,
+  shotId: 1,
+  shotCode: '01',
+  shotTitle: 'The Liminal Chamber',
+  act: 1,
+  activeCaption: null,
+  captionOpacity: 0,
+  stepInside: false,
+  freeFly: false,
+  whiteLiminal: false,
+  surveillance: false,
+  letterbox: true,
+  muted: false,
+  exporting: false,
+  exportProgress: 0,
+  assetSummary: '',
+};
+
+export default function App() {
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const controllerRef = useRef<FilmController | null>(null);
+  const idleTimerRef = useRef<number>(0);
+
+  const [hud, setHud] = useState<FilmHudSnapshot>(INITIAL_HUD);
+  const [dockVisible, setDockVisible] = useState(true);
+  const [dockPinnedHidden, setDockPinnedHidden] = useState(false);
+
+  // Mount Three.js WebGPURenderer once in isolated ref container
+  useEffect(() => {
+    const mountEl = canvasMountRef.current;
+    if (!mountEl) return;
+
+    const params = new URLSearchParams(window.location.search);
+    const tParam = params.get('t');
+    const initialTime = tParam !== null && !Number.isNaN(Number(tParam)) ? Number(tParam) : 0;
+    const autostart = params.get('autostart') === '1' ? true : params.get('paused') === '1' ? false : true;
+
+    let cancelled = false;
+    mountJusticeLadyFilm(
+      mountEl,
+      (snap) => {
+        if (!cancelled) setHud(snap);
+      },
+      { initialTime, autostart },
+    ).then((ctrl) => {
+      if (cancelled) {
+        ctrl.dispose();
+      } else {
+        controllerRef.current = ctrl;
+        (window as unknown as { __film?: FilmController }).__film = ctrl;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      delete (window as unknown as { __film?: FilmController }).__film;
+      controllerRef.current?.dispose();
+      controllerRef.current = null;
+    };
+  }, []);
+
+  // Auto-hide cinema UI after idle (5.5s on initial load, 3.2s after pointer activity)
+  useEffect(() => {
+    const scheduleHide = (ms: number) => {
+      window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = window.setTimeout(() => {
+        setDockVisible(false);
+      }, ms);
+    };
+    const wakeUi = () => {
+      if (dockPinnedHidden) return;
+      setDockVisible(true);
+      scheduleHide(3200);
+    };
+
+    if (!dockPinnedHidden) {
+      setDockVisible(true);
+      scheduleHide(5500);
+    }
+    window.addEventListener('pointermove', wakeUi);
+    window.addEventListener('pointerdown', wakeUi);
+    return () => {
+      window.clearTimeout(idleTimerRef.current);
+      window.removeEventListener('pointermove', wakeUi);
+      window.removeEventListener('pointerdown', wakeUi);
+    };
+  }, [dockPinnedHidden]);
+
+  // Global Cinema Keyboard Shortcuts (Space, E, C, V, F, G, H, M)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      const ctrl = controllerRef.current;
+      if (!ctrl) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        ctrl.togglePlay();
+      } else if (e.code === 'KeyE') {
+        ctrl.enterStepInside();
+      } else if (e.code === 'KeyC') {
+        ctrl.returnToFilm();
+      } else if (e.code === 'KeyV') {
+        ctrl.toggleFreeFly();
+      } else if (e.code === 'KeyF') {
+        ctrl.toggleWhiteLiminal();
+      } else if (e.code === 'KeyG') {
+        ctrl.toggleSurveillance();
+      } else if (e.code === 'KeyH') {
+        setDockPinnedHidden((prev) => {
+          const next = !prev;
+          setDockVisible(!next);
+          return next;
+        });
+      } else if (e.code === 'KeyM') {
+        ctrl.toggleMute();
+      }
+    };
+
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const showControls = dockVisible && !dockPinnedHidden;
+  const ctrl = controllerRef.current;
+
+  return (
+    <div
+      className="relative w-screen h-screen overflow-hidden bg-black text-neutral-100"
+      data-testid="film-viewport"
+      data-state={hud.loaded ? (hud.playing ? 'playing' : 'paused') : 'loading'}
+      data-shot={hud.shotCode}
+      data-time={hud.time.toFixed(1)}
+      data-mode={hud.stepInside ? (hud.freeFly ? 'step-inside-fly' : 'step-inside-walk') : 'directed'}
+      data-grade={hud.whiteLiminal ? 'white-liminal' : hud.surveillance ? 'surveillance' : `act-${hud.act}`}
+    >
+      {/* Isolated WebGPU / WebGL2 Canvas Mount (Zero React sibling churn) */}
+      <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
+
+      {/* 2.39:1 Anamorphic Cinema Letterbox Bars */}
+      {hud.letterbox && !hud.surveillance && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 right-0 z-10 bg-black transition-opacity duration-500"
+            style={{ height: '9.5vh' }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0 left-0 right-0 z-10 bg-black transition-opacity duration-500"
+            style={{ height: '9.5vh' }}
+          />
+        </>
+      )}
+
+      {/* Surveillance Cam [G] Overlay (visible ONLY in Surveillance Cam mode) */}
+      {hud.surveillance && (
+        <div className="pointer-events-none absolute inset-0 z-20 p-6 flex flex-col justify-between font-screenplay text-xs text-neutral-200/90 tracking-widest">
+          <div className="flex items-center justify-between">
+            <span>CAM-07 // LIMINAL CHAMBER SOUTH</span>
+            <span>640x360 · 30FPS</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>REC {formatTimecode(hud.time)}</span>
+            <span>ACT {hud.act} · SHOT {hud.shotCode}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Top-Left Quiet Film Header (fades with controls) */}
+      <header
+        className={`pointer-events-none fixed top-0 left-0 right-0 z-20 px-6 py-4 flex items-center justify-between transition-opacity duration-300 ${
+          showControls ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        <div className="flex items-baseline gap-3 text-xs tracking-wider text-neutral-200/90">
+          <span className="font-monument text-sm tracking-[0.22em] text-neutral-100">
+            NARAH LORE 1
+          </span>
+          <span aria-hidden="true" className="text-neutral-500">·</span>
+          <span className="font-screenplay text-neutral-300">
+            (7) THE JUSTICE LADY
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3 text-xs font-screenplay text-neutral-300/90">
+          <span>Shot {hud.shotCode}</span>
+          <span aria-hidden="true" className="text-neutral-600">/</span>
+          <span>{hud.shotTitle}</span>
+          {hud.stepInside && (
+            <>
+              <span aria-hidden="true" className="text-neutral-600">·</span>
+              <span className="text-lime-200/90">
+                {hud.freeFly ? 'Free-Fly (WASD + Q/Z + Drag)' : 'Exploring (WASD + Click Look)'}
+              </span>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* Screenplay Titles, Whispers & Finale Cards */}
+      {hud.loaded && hud.activeCaption && hud.captionOpacity > 0.01 && !hud.stepInside && (
+        <div
+          className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center px-8 text-center"
+          style={{ opacity: hud.captionOpacity }}
+        >
+          {hud.activeCaption.style === 'title' && (
+            <h1 className="font-screenplay text-2xl md:text-4xl tracking-[0.28em] text-neutral-100 drop-shadow-[0_2px_18px_rgba(0,0,0,0.95)]">
+              {hud.activeCaption.text}
+            </h1>
+          )}
+          {hud.activeCaption.style === 'finale' && (
+            <p className="font-screenplay text-xl md:text-3xl tracking-[0.24em] text-neutral-100">
+              {hud.activeCaption.text}
+            </p>
+          )}
+          {hud.activeCaption.style === 'whisper' && (
+            <p className="mt-auto mb-[16vh] max-w-2xl font-screenplay italic text-base md:text-xl tracking-wide text-neutral-100/95 bg-black/65 px-5 py-2">
+              {hud.activeCaption.text}
+            </p>
+          )}
+          {hud.activeCaption.style === 'subtitle' && (
+            <p className="mt-auto mb-[16vh] max-w-2xl font-screenplay text-sm md:text-base tracking-wide text-neutral-200/95 bg-black/70 px-4 py-1.5">
+              {hud.activeCaption.text}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Loading Curtain (Minimalist obsidian typography — auto-dismisses when manifest finishes) */}
+      {!hud.loaded && (
+        <div
+          className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#040404] px-6 text-center"
+          role="status"
+          aria-live="polite"
+        >
+          <p className="font-monument text-xs tracking-[0.35em] text-neutral-400 mb-3">
+            NARAH LORE 1
+          </p>
+          <h1 className="font-screenplay text-xl md:text-2xl tracking-[0.22em] text-neutral-100 mb-6">
+            (7) THE JUSTICE LADY
+          </h1>
+          <div className="w-64 h-[2px] bg-neutral-800 overflow-hidden mb-3">
+            <div
+              className="h-full bg-neutral-200 transition-transform duration-200 origin-left"
+              style={{ transform: `scaleX(${Math.max(0.06, hud.loadProgress)})` }}
+            />
+          </div>
+          <p className="font-screenplay text-xs text-neutral-400 tabular-nums">
+            {Math.round(hud.loadProgress * 100)}% · {hud.loadLabel}
+          </p>
+        </div>
+      )}
+
+      {/* Collapsed HUD Restore Tab */}
+      {hud.loaded && dockPinnedHidden && (
+        <button
+          type="button"
+          onClick={() => {
+            setDockPinnedHidden(false);
+            setDockVisible(true);
+          }}
+          aria-label="Show cinema controls"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3 py-1.5 bg-neutral-950/90 border border-white/15 text-xs text-neutral-300 hover:text-white transition-colors"
+        >
+          <ChevronUp className="w-3.5 h-3.5" />
+          <span>Controls (H)</span>
+        </button>
+      )}
+
+      {/* Unified Collapsible Bottom Cinema NLE Dock (Zero viewport center occlusion, solid dark backing — no backdrop-blur) */}
+      {hud.loaded && (
+        <div
+          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(980px,95vw)] transition-all duration-300 ${
+            showControls ? 'opacity-100 translate-y-0 pointer-events-auto' : 'opacity-0 translate-y-6 pointer-events-none'
+          }`}
+        >
+          <div className="bg-[#0b0b0c]/92 border border-white/12 px-4 pt-3 pb-2.5">
+            {/* Row 1: 12-Shot Clickable Chapter Markers + Precision NLE Scrubber */}
+            <div className="mb-2.5">
+              <div className="flex items-center justify-between gap-1 mb-1.5 overflow-x-auto">
+                {SHOTS.map((s) => {
+                  const active = hud.shotId === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => ctrl?.seek(s.start + 0.15)}
+                      title={`Shot ${s.code}: ${s.title} (${formatTimecode(s.start)})`}
+                      aria-label={`Jump to Shot ${s.code}: ${s.title}`}
+                      className={`px-1.5 py-0.5 text-[11px] font-screenplay tabular-nums transition-colors whitespace-nowrap shrink-0 border-b ${
+                        active
+                          ? 'text-neutral-100 border-neutral-200 bg-white/10'
+                          : 'text-neutral-400 border-transparent hover:text-neutral-200 hover:bg-white/5'
+                      }`}
+                    >
+                      {s.code}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span className="font-screenplay text-xs tabular-nums text-neutral-200 whitespace-nowrap shrink-0">
+                  {formatTimecode(hud.time)}
+                </span>
+                <input
+                  type="range"
+                  aria-label="Film timeline scrubber"
+                  min={0}
+                  max={FILM_DURATION}
+                  step={0.05}
+                  value={hud.time}
+                  onChange={(e) => ctrl?.seek(Number(e.target.value))}
+                  className="cinema-scrubber flex-1"
+                />
+                <span className="font-screenplay text-xs tabular-nums text-neutral-400 whitespace-nowrap shrink-0">
+                  {formatTimecode(FILM_DURATION)}
+                </span>
+              </div>
+            </div>
+
+            {/* Row 2: Transport, Speed, Prominent Step-Inside CTA, Grades, Export */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+              {/* Left: Play/Pause + Speed + Audio */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => ctrl?.togglePlay()}
+                  aria-label={hud.playing ? 'Pause film' : 'Play film'}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-neutral-100 text-neutral-950 text-xs font-medium hover:bg-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  {hud.playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  <span>{hud.playing ? 'Pause' : 'Play'}</span>
+                </button>
+
+                <div className="flex items-center border border-white/12">
+                  {([0.25, 0.5, 1] as const).map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => ctrl?.setSpeed(spd)}
+                      aria-label={`Set playback speed ${spd}x`}
+                      className={`px-2 py-1.5 text-[11px] font-screenplay tabular-nums transition-colors whitespace-nowrap shrink-0 ${
+                        hud.speed === spd
+                          ? 'bg-white/15 text-white'
+                          : 'text-neutral-400 hover:text-neutral-200'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => ctrl?.toggleMute()}
+                  aria-label={hud.muted ? 'Unmute spatial audio' : 'Mute spatial audio'}
+                  className="p-1.5 border border-white/12 text-neutral-300 hover:text-white hover:border-white/30 transition-colors"
+                >
+                  {hud.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {/* Center: Prominent [E] STEP INSIDE <-> [C] RETURN TO FILM */}
+              <div className="flex items-center gap-1.5">
+                {!hud.stepInside ? (
+                  <button
+                    type="button"
+                    onClick={() => ctrl?.enterStepInside()}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-lime-950/90 border border-lime-500/45 text-lime-100 text-xs font-medium tracking-wide hover:bg-lime-900/90 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>[E] Step Inside</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => ctrl?.returnToFilm()}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 bg-neutral-100 text-neutral-950 text-xs font-medium tracking-wide hover:bg-white transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Film className="w-3.5 h-3.5" />
+                      <span>[C] Return to Film</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => ctrl?.toggleFreeFly()}
+                      aria-pressed={hud.freeFly}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 border text-xs transition-colors whitespace-nowrap shrink-0 ${
+                        hud.freeFly
+                          ? 'bg-white/15 border-white/40 text-white'
+                          : 'border-white/15 text-neutral-300 hover:text-white'
+                      }`}
+                    >
+                      <Compass className="w-3.5 h-3.5" />
+                      <span>[V] {hud.freeFly ? 'Free-Fly' : 'Walk'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Right: Cinema Modes ([F] White Room, [G] Surv Cam, 2.39:1, Export, Hide) */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => ctrl?.toggleWhiteLiminal()}
+                  aria-pressed={hud.whiteLiminal}
+                  title="White Liminal Room Alternate Dimension [F]"
+                  className={`flex items-center gap-1 px-2.5 py-1.5 border text-xs transition-colors whitespace-nowrap shrink-0 ${
+                    hud.whiteLiminal
+                      ? 'bg-neutral-100 text-neutral-950 border-neutral-100'
+                      : 'border-white/12 text-neutral-300 hover:text-white'
+                  }`}
+                >
+                  <Sun className="w-3.5 h-3.5" />
+                  <span>[F] White</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => ctrl?.toggleSurveillance()}
+                  aria-pressed={hud.surveillance}
+                  title="640x360 Surveillance Cam [G]"
+                  className={`flex items-center gap-1 px-2.5 py-1.5 border text-xs transition-colors whitespace-nowrap shrink-0 ${
+                    hud.surveillance
+                      ? 'bg-white/15 border-white/45 text-white'
+                      : 'border-white/12 text-neutral-300 hover:text-white'
+                  }`}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>[G] Cam</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => ctrl?.toggleLetterbox()}
+                  aria-pressed={hud.letterbox}
+                  title="Toggle 2.39:1 Anamorphic Letterbox"
+                  className={`px-2 py-1.5 border text-[11px] font-screenplay transition-colors whitespace-nowrap shrink-0 ${
+                    hud.letterbox
+                      ? 'border-white/35 text-neutral-100'
+                      : 'border-white/12 text-neutral-400 hover:text-neutral-200'
+                  }`}
+                >
+                  <Maximize2 className="w-3.5 h-3.5 inline mr-1" />
+                  2.39:1
+                </button>
+
+                <button
+                  type="button"
+                  disabled={hud.exporting}
+                  onClick={() => void ctrl?.startVideoExport()}
+                  title="Fixed-timestep 30fps WebM video export"
+                  className="flex items-center gap-1 px-2.5 py-1.5 border border-white/12 text-xs text-neutral-300 hover:text-white hover:border-white/30 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>
+                    {hud.exporting ? `${Math.round(hud.exportProgress * 100)}%` : 'Export 30fps'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDockPinnedHidden(true);
+                    setDockVisible(false);
+                  }}
+                  aria-label="Hide cinema controls"
+                  title="Hide UI [H]"
+                  className="p-1.5 border border-white/12 text-neutral-400 hover:text-white transition-colors"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

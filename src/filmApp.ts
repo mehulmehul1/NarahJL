@@ -1,0 +1,639 @@
+import * as THREE from 'three/webgpu';
+import { loadAllAssets, type AssetManifest } from './assets';
+import { createFilmUniforms, createCinemaPostPipeline } from './shaders';
+import { createFilmWorld, type FilmWorld } from './world';
+import { createFilmCharacters } from './characters';
+import { createFilmSequencer, type FilmSequencer } from './sequencer';
+import { SpatialFilmAudio } from './audio';
+import { FILM_DURATION, type FilmFrameState } from './timeline';
+
+export interface FilmHudSnapshot {
+  loaded: boolean;
+  loadProgress: number;
+  loadLabel: string;
+  rendererBackend: 'WebGPU' | 'WebGL2';
+  time: number;
+  playing: boolean;
+  speed: 0.25 | 0.5 | 1;
+  shotId: number;
+  shotCode: string;
+  shotTitle: string;
+  act: 1 | 2 | 3;
+  activeCaption: FilmFrameState['activeCaption'];
+  captionOpacity: number;
+  stepInside: boolean;
+  freeFly: boolean;
+  whiteLiminal: boolean;
+  surveillance: boolean;
+  letterbox: boolean;
+  muted: boolean;
+  exporting: boolean;
+  exportProgress: number;
+  assetSummary: string;
+}
+
+export interface FilmController {
+  play: () => void;
+  pause: () => void;
+  togglePlay: () => void;
+  seek: (t: number) => void;
+  setSpeed: (s: 0.25 | 0.5 | 1) => void;
+  enterStepInside: () => void;
+  returnToFilm: () => void;
+  toggleFreeFly: () => void;
+  toggleWhiteLiminal: () => void;
+  toggleSurveillance: () => void;
+  toggleLetterbox: () => void;
+  toggleMute: () => void;
+  startVideoExport: () => Promise<void>;
+  dispose: () => void;
+}
+
+function detectSoftwareGl(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export async function mountJusticeLadyFilm(
+  container: HTMLDivElement,
+  onHudUpdate: (snap: FilmHudSnapshot) => void,
+  options?: { initialTime?: number; autostart?: boolean },
+): Promise<FilmController> {
+  const isSoftwareGl = detectSoftwareGl();
+
+  const state = {
+    loaded: false,
+    loadProgress: 0,
+    loadLabel: 'Indexing JLassets manifest...',
+    rendererBackend: 'WebGL2' as 'WebGPU' | 'WebGL2',
+    time: options?.initialTime ?? 0,
+    playing: options?.autostart ?? true,
+    speed: 1 as 0.25 | 0.5 | 1,
+    stepInside: false,
+    freeFly: false,
+    whiteLiminal: false,
+    surveillance: false,
+    letterbox: true,
+    muted: false,
+    exporting: false,
+    exportProgress: 0,
+    assetSummary: '',
+    disposed: false,
+  };
+
+  const emitHud = (frame?: FilmFrameState) => {
+    onHudUpdate({
+      loaded: state.loaded,
+      loadProgress: state.loadProgress,
+      loadLabel: state.loadLabel,
+      rendererBackend: state.rendererBackend,
+      time: state.time,
+      playing: state.playing,
+      speed: state.speed,
+      shotId: frame?.shot.id ?? 1,
+      shotCode: frame?.shot.code ?? '01',
+      shotTitle: frame?.shot.title ?? 'The Liminal Chamber',
+      act: frame?.shot.act ?? 1,
+      activeCaption: frame?.activeCaption ?? null,
+      captionOpacity: frame?.captionOpacity ?? 0,
+      stepInside: state.stepInside,
+      freeFly: state.freeFly,
+      whiteLiminal: state.whiteLiminal,
+      surveillance: state.surveillance,
+      letterbox: state.letterbox,
+      muted: state.muted,
+      exporting: state.exporting,
+      exportProgress: state.exportProgress,
+      assetSummary: state.assetSummary,
+    });
+  };
+
+  emitHud();
+
+  const MIN_RENDER_DIM = 64;
+  const getContainerSize = () => ({
+    w: Math.floor(container.clientWidth || window.innerWidth || 0),
+    h: Math.floor(container.clientHeight || window.innerHeight || 0),
+  });
+
+  const initialMeasured = getContainerSize();
+  let lastWidth = Math.max(MIN_RENDER_DIM, initialMeasured.w || 1280);
+  let lastHeight = Math.max(MIN_RENDER_DIM, initialMeasured.h || 720);
+  let canRender = initialMeasured.w >= MIN_RENDER_DIM && initialMeasured.h >= MIN_RENDER_DIM;
+
+  // Initialize Three.js WebGPURenderer (automatic WebGL2 fallback when software or WebGPU unavailable)
+  const renderer = new THREE.WebGPURenderer({
+    antialias: !isSoftwareGl,
+    powerPreference: 'high-performance',
+    forceWebGL: isSoftwareGl,
+  });
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.max(1, Math.min(window.devicePixelRatio || 1, 2)));
+  renderer.setSize(lastWidth, lastHeight, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  if (!isSoftwareGl) {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  }
+
+  await renderer.init();
+  if (state.disposed) {
+    renderer.dispose();
+    return createNoopController();
+  }
+
+  const backend = renderer.backend as unknown as { isWebGPUBackend?: boolean };
+  state.rendererBackend = backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
+
+  renderer.domElement.style.display = 'block';
+  renderer.domElement.style.width = '100%';
+  renderer.domElement.style.height = '100%';
+  container.innerHTML = '';
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, lastWidth / Math.max(1, lastHeight), 0.1, 380);
+  camera.position.set(0, 1.48, 7.4);
+
+  // Load full JLassets manifest
+  const assets: AssetManifest = await loadAllAssets(
+    (progress, label) => {
+      state.loadProgress = progress;
+      state.loadLabel = label;
+      emitHud();
+    },
+    isSoftwareGl ? 1 : 8,
+  );
+
+  if (state.disposed) {
+    renderer.dispose();
+    return createNoopController();
+  }
+
+  state.assetSummary = `${assets.summary.loaded} assets (${assets.summary.source})`;
+
+  // Build shaders, world, characters, sequencer, post-processing pipeline, and 3D spatial audio
+  const uniforms = createFilmUniforms();
+  const world: FilmWorld = createFilmWorld(scene, renderer, assets, uniforms, isSoftwareGl);
+  const characters = createFilmCharacters(scene, assets, uniforms, isSoftwareGl);
+  const sequencer: FilmSequencer = createFilmSequencer(uniforms, world, characters);
+  const renderPipeline = createCinemaPostPipeline(renderer, scene, camera, uniforms, isSoftwareGl);
+  const audio = new SpatialFilmAudio();
+
+  // Step-Inside camera control state (WASD + Mouse PointerLock + [V] Free-Fly Drone + [C] Return Glide)
+  const keys = new Set<string>();
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const moveForward = new THREE.Vector3();
+  const moveRight = new THREE.Vector3();
+  const returnBlend = {
+    active: false,
+    progress: 0,
+    fromPos: new THREE.Vector3(),
+    fromQuat: new THREE.Quaternion(),
+    fromFov: 52,
+  };
+
+  const onMouseMove = (e: MouseEvent) => {
+    if (!state.stepInside) return;
+    if (document.pointerLockElement !== renderer.domElement && e.buttons !== 1) return;
+    euler.setFromQuaternion(camera.quaternion, 'YXZ');
+    euler.y -= e.movementX * 0.0024;
+    euler.x = THREE.MathUtils.clamp(euler.x - e.movementY * 0.0024, -Math.PI * 0.47, Math.PI * 0.47);
+    camera.quaternion.setFromEuler(euler);
+  };
+
+  const onCanvasClick = () => {
+    audio.unlock();
+    if (state.stepInside && document.pointerLockElement !== renderer.domElement) {
+      renderer.domElement.requestPointerLock?.();
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    audio.unlock();
+    keys.add(e.code);
+  };
+
+  const onKeyUp = (e: KeyboardEvent) => {
+    keys.delete(e.code);
+  };
+
+  const syncRendererSize = () => {
+    if (state.disposed) return false;
+    const { w, h } = getContainerSize();
+    if (w < MIN_RENDER_DIM || h < MIN_RENDER_DIM) {
+      // Never shrink WebGPU swapchain or Bloom mip targets to 0x0 while iframe/window is collapsed
+      canRender = false;
+      return false;
+    }
+    const wasBlocked = !canRender;
+    canRender = true;
+    const pr = isSoftwareGl ? 1 : Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    if (w !== lastWidth || h !== lastHeight || renderer.getPixelRatio() !== pr) {
+      lastWidth = w;
+      lastHeight = h;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(pr);
+      renderer.setSize(w, h, false);
+    }
+    return wasBlocked;
+  };
+
+  const safeRender = () => {
+    if (state.disposed) return;
+    syncRendererSize();
+    if (!canRender || document.visibilityState === 'hidden') return;
+    const canvas = renderer.domElement;
+    if (canvas.width < MIN_RENDER_DIM || canvas.height < MIN_RENDER_DIM) return;
+    renderPipeline.render();
+  };
+
+  const onResize = () => {
+    const recovered = syncRendererSize();
+    if (recovered && state.loaded) safeRender();
+  };
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') {
+      syncRendererSize();
+      if (state.loaded) safeRender();
+    }
+  };
+
+  const resizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          onResize();
+        })
+      : null;
+  resizeObserver?.observe(container);
+
+  window.addEventListener('resize', onResize);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('mousemove', onMouseMove);
+  renderer.domElement.addEventListener('click', onCanvasClick);
+  syncRendererSize();
+
+  let lastEclipseMix = 0;
+
+  const updateStepInsideMovement = (dt: number) => {
+    if (!state.stepInside) return;
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6.8 : 3.2) * dt;
+    camera.getWorldDirection(moveForward);
+    if (!state.freeFly) moveForward.y = 0;
+    if (moveForward.lengthSq() > 1e-6) moveForward.normalize();
+
+    moveRight.crossVectors(moveForward, camera.up).normalize();
+
+    if (keys.has('KeyW') || keys.has('ArrowUp')) camera.position.addScaledVector(moveForward, speed);
+    if (keys.has('KeyS') || keys.has('ArrowDown')) camera.position.addScaledVector(moveForward, -speed);
+    if (keys.has('KeyD') || keys.has('ArrowRight')) camera.position.addScaledVector(moveRight, speed);
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) camera.position.addScaledVector(moveRight, -speed);
+
+    if (state.freeFly) {
+      if (keys.has('KeyQ')) camera.position.y += speed;
+      if (keys.has('KeyZ')) camera.position.y = Math.max(0.25, camera.position.y - speed);
+    } else {
+      // Grounded eye-level walking (1.68m) clamped inside brutalist bunker when chamber is solid
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, 1.68, 8.0, dt);
+      if (lastEclipseMix < 0.78) {
+        camera.position.x = THREE.MathUtils.clamp(camera.position.x, -4.85, 4.85);
+        camera.position.z = THREE.MathUtils.clamp(camera.position.z, -33.0, 32.0);
+      }
+    }
+  };
+
+  // Software-WebGL GPU fence pacing (`afterDraw`) so headless Chromium never freezes!
+  let frameId = 0;
+  let lastWallTime = performance.now();
+  let lastHudEmit = 0;
+
+  const afterDraw = (cb: () => void) => {
+    const gl = renderer.domElement.getContext('webgl2');
+    if (gl && typeof gl.fenceSync === 'function') {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (state.disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const status = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+        if (status === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 8);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 8);
+    } else {
+      frameId = window.setTimeout(cb, 90);
+    }
+  };
+
+  // Evaluate initial frame & mark loaded
+  state.loaded = true;
+  const firstFrame = sequencer.evaluateFilmAt(state.time, camera, {
+    whiteLiminal: state.whiteLiminal,
+    surveillance: state.surveillance,
+    stepInside: state.stepInside,
+  });
+  emitHud(firstFrame);
+
+  const tick = () => {
+    if (state.disposed) return;
+
+    const now = performance.now();
+    const dt = Math.min(0.1, Math.max(0.001, (now - lastWallTime) / 1000));
+    lastWallTime = now;
+
+    if (!state.exporting) {
+      if (state.playing) {
+        state.time += dt * state.speed;
+        if (state.time >= FILM_DURATION) {
+          state.time = FILM_DURATION;
+          state.playing = false;
+        }
+      }
+
+      if (state.stepInside) {
+        updateStepInsideMovement(dt);
+      } else if (returnBlend.active) {
+        returnBlend.progress += dt * 1.45;
+        if (returnBlend.progress >= 1.0) {
+          returnBlend.active = false;
+          returnBlend.progress = 1.0;
+        }
+      }
+
+      const frame = sequencer.evaluateFilmAt(
+        state.time,
+        camera,
+        {
+          whiteLiminal: state.whiteLiminal,
+          surveillance: state.surveillance,
+          stepInside: state.stepInside,
+        },
+        returnBlend,
+      );
+      lastEclipseMix = frame.world.eclipseMix;
+
+      safeRender();
+      audio.update(frame, camera, state.playing);
+
+      // Throttle React HUD updates to <= 10Hz
+      if (now - lastHudEmit > 100) {
+        lastHudEmit = now;
+        emitHud(frame);
+      }
+    }
+
+    if (isSoftwareGl) {
+      afterDraw(tick);
+    } else {
+      frameId = requestAnimationFrame(tick);
+    }
+  };
+
+  // Start render loop
+  safeRender();
+  if (isSoftwareGl) {
+    afterDraw(tick);
+  } else {
+    frameId = requestAnimationFrame(tick);
+  }
+
+  // Deterministic Fixed-Timestep 30fps WebM Exporter (captures a clean stutter-free segment / master)
+  const startVideoExport = async () => {
+    if (state.exporting) return;
+    state.exporting = true;
+    state.exportProgress = 0;
+    const wasPlaying = state.playing;
+    state.playing = false;
+    emitHud();
+
+    try {
+      const canvas = renderer.domElement;
+      const stream = canvas.captureStream ? canvas.captureStream(30) : null;
+      if (!stream || typeof MediaRecorder === 'undefined') {
+        // Fallback: export current crisp frame as PNG download
+        const frame = sequencer.evaluateFilmAt(state.time, camera, {
+          whiteLiminal: state.whiteLiminal,
+          surveillance: state.surveillance,
+          stepInside: state.stepInside,
+        });
+        safeRender();
+        const url = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `narah-lore-1-shot-${frame.shot.code}.png`;
+        a.click();
+        return;
+      }
+
+      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm';
+      const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12_000_000 });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const donePromise = new Promise<void>((resolve) => {
+        recorder.onstop = () => {
+          const blob = new Blob(chunks, { type: mime });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `narah-lore-1-justice-lady-30fps.webm`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          resolve();
+        };
+      });
+
+      recorder.start();
+      // Deterministically step at dt = 1/30s from current time for a 10-second master clip (or full film from 0)
+      const startT = state.time >= FILM_DURATION - 1 ? 0 : state.time;
+      const clipSeconds = Math.min(12.0, FILM_DURATION - startT);
+      const totalFrames = Math.max(30, Math.floor(clipSeconds * 30));
+
+      for (let f = 0; f < totalFrames; f++) {
+        if (state.disposed) break;
+        const sampleT = startT + f / 30;
+        state.time = sampleT;
+        const frame = sequencer.evaluateFilmAt(sampleT, camera, {
+          whiteLiminal: state.whiteLiminal,
+          surveillance: state.surveillance,
+          stepInside: false,
+        });
+        safeRender();
+        state.exportProgress = (f + 1) / totalFrames;
+        if (f % 5 === 0) emitHud(frame);
+        await new Promise((r) => setTimeout(r, 16));
+      }
+
+      recorder.stop();
+      await donePromise;
+    } finally {
+      state.exporting = false;
+      state.exportProgress = 0;
+      state.playing = wasPlaying;
+      emitHud();
+    }
+  };
+
+  const controller: FilmController = {
+    play: () => {
+      audio.unlock();
+      if (state.time >= FILM_DURATION - 0.05) state.time = 0;
+      state.playing = true;
+      emitHud();
+    },
+    pause: () => {
+      state.playing = false;
+      emitHud();
+    },
+    togglePlay: () => {
+      audio.unlock();
+      if (state.playing) {
+        state.playing = false;
+      } else {
+        if (state.time >= FILM_DURATION - 0.05) state.time = 0;
+        state.playing = true;
+      }
+      emitHud();
+    },
+    seek: (t: number) => {
+      state.time = Math.max(0, Math.min(FILM_DURATION, t));
+      const frame = sequencer.evaluateFilmAt(state.time, camera, {
+        whiteLiminal: state.whiteLiminal,
+        surveillance: state.surveillance,
+        stepInside: state.stepInside,
+      });
+      safeRender();
+      emitHud(frame);
+    },
+    setSpeed: (s) => {
+      state.speed = s;
+      emitHud();
+    },
+    enterStepInside: () => {
+      audio.unlock();
+      state.stepInside = true;
+      returnBlend.active = false;
+      if (!state.freeFly) {
+        camera.position.y = 1.68;
+      }
+      // Level the horizon pitch cleanly if stepping inside from an overhead crane shot
+      euler.setFromQuaternion(camera.quaternion, 'YXZ');
+      euler.x = THREE.MathUtils.clamp(euler.x, -0.25, 0.25);
+      euler.z = 0;
+      camera.quaternion.setFromEuler(euler);
+      camera.fov = 56;
+      camera.updateProjectionMatrix();
+      emitHud();
+    },
+    returnToFilm: () => {
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+      returnBlend.active = true;
+      returnBlend.progress = 0;
+      returnBlend.fromPos.copy(camera.position);
+      returnBlend.fromQuat.copy(camera.quaternion);
+      returnBlend.fromFov = camera.fov;
+      state.stepInside = false;
+      emitHud();
+    },
+    toggleFreeFly: () => {
+      state.freeFly = !state.freeFly;
+      emitHud();
+    },
+    toggleWhiteLiminal: () => {
+      state.whiteLiminal = !state.whiteLiminal;
+      const frame = sequencer.evaluateFilmAt(state.time, camera, {
+        whiteLiminal: state.whiteLiminal,
+        surveillance: state.surveillance,
+        stepInside: state.stepInside,
+      });
+      safeRender();
+      emitHud(frame);
+    },
+    toggleSurveillance: () => {
+      state.surveillance = !state.surveillance;
+      const frame = sequencer.evaluateFilmAt(state.time, camera, {
+        whiteLiminal: state.whiteLiminal,
+        surveillance: state.surveillance,
+        stepInside: state.stepInside,
+      });
+      safeRender();
+      emitHud(frame);
+    },
+    toggleLetterbox: () => {
+      state.letterbox = !state.letterbox;
+      emitHud();
+    },
+    toggleMute: () => {
+      audio.unlock();
+      state.muted = !state.muted;
+      audio.setMuted(state.muted);
+      emitHud();
+    },
+    startVideoExport,
+    dispose: () => {
+      state.disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('mousemove', onMouseMove);
+      renderer.domElement.removeEventListener('click', onCanvasClick);
+      audio.dispose();
+      world.dispose();
+      renderPipeline.dispose();
+      renderer.dispose();
+    },
+  };
+
+  return controller;
+}
+
+function createNoopController(): FilmController {
+  return {
+    play: () => {},
+    pause: () => {},
+    togglePlay: () => {},
+    seek: () => {},
+    setSpeed: () => {},
+    enterStepInside: () => {},
+    returnToFilm: () => {},
+    toggleFreeFly: () => {},
+    toggleWhiteLiminal: () => {},
+    toggleSurveillance: () => {},
+    toggleLetterbox: () => {},
+    toggleMute: () => {},
+    startVideoExport: async () => {},
+    dispose: () => {},
+  };
+}

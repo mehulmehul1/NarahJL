@@ -1,0 +1,18 @@
+Real Mixamo FBX clips (preferred by the loader):
+  Source: Hugging Face dataset tanish434/Mixamo-Animations-Characters
+          (mirror of Adobe Mixamo library, 65-joint mixamorig skeleton)
+  Terms:  Adobe Mixamo content is free for personal/commercial projects under
+          Adobe's terms; do not redistribute standalone.
+  seated_idle.fbx   <- animation/Sitting_Idle.fbx
+  stand_up.fbx      <- animation/Sit_To_Stand.fbx
+  death_collapse.fbx<- animation/Dying.fbx
+  crawl.fbx         <- animation/Zombie_Crawl.fbx
+  creepy_walk.fbx   <- animation/Zombie_Walk.fbx
+  sprint.fbx        <- animation/Zombie_Run.fbx
+  hammer_smash.fbx  <- animation/Standing_Melee_Attack_Downward.fbx
+
+Generated fallback clips (same basenames, .glb):
+  Authored by scripts/gen_anim_clips.py (FK on ANNY skeleton, Disney 12
+  principles applied: anticipation, squash & stretch, follow-through lag,
+  arcs, snap timing + hold, exaggeration/overshoot, smootherstep easing).
+  Used automatically for any .fbx that is missing.

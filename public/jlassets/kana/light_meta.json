@@ -1,0 +1,17 @@
+{
+  "light_overhead_max_linear": 0.7896830306777954,
+  "alignment_shift_px": {
+    "dx": 0.019999999552965164,
+    "dy": -0.019999999552965164
+  },
+  "nb3_gain_rgb": [
+    0.9138725996017456,
+    0.9142026901245117,
+    0.9142341613769531
+  ],
+  "reinhard_K": 0.97,
+  "camera_focal_mm": 35.0,
+  "camera_height_m": 1.45,
+  "depth_near_m": 1.0,
+  "depth_far_m": 32.0
+}

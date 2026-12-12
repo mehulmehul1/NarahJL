@@ -1,0 +1,152 @@
+You are an acclaimed visionary 3D film director, principal Three.js WebGPU graphics architect, master Pixar-caliber animation supervisor, and cinema colorist working together as an elite studio team.
+
+Your mission: Build a **festival-grade, AAA-quality, real-time 3-minute (180s) 3D animated short film** in **Three.js WebGPU (`THREE.WebGPURenderer` + TSL)** titled **"NARAH LORE 1 — (7) THE JUSTICE LADY"**, adapted faithfully from the screenplay below and visually locked to BOTH attached concept paintings (`concept_chamber.png` and `concept_globe.png`).
+
+The experience must deliver:
+1. **A full directed, 100% deterministically scrubbable 12-shot cinematic film** (`0:00` → `3:00`) with an NLE timeline scrubber and fixed-timestep 30fps video capture.
+2. **Instant `[E] STEP INSIDE` exploration** at ANY timestamp—either while the film plays live around you, or paused in frozen bullet-time—letting you walk the infinite chamber or fly freely around the actors, nails, puddles, and towering cosmic eclipse, then press `[C]` to glide seamlessly back onto the directed camera.
+3. **Zero "clean 3D demo" look.** Every single frame must feel absurd, infinite, liminal, tactile, and hand-crafted—equal parts Denis Villeneuve, Andrei Tarkovsky, David Lynch, Zdzisław Beksiński, and Playdead's *INSIDE*.
+
+---
+
+### 1. ASSET LOADING & GITHUB REPOSITORY CONTRACT (ZERO 404s)
+All assets live in my public GitHub repository:
+- Repo: `https://github.com/mehulmehul1/JLassets` (branch `main`)
+- Primary CORS-safe CDN Base URL: `https://cdn.jsdelivr.net/gh/mehulmehul1/JLassets@main/`
+- Fallback Raw URL: `https://raw.githubusercontent.com/mehulmehul1/JLassets/main/`
+
+**Mandatory Startup Discovery:**
+On startup (or via GitHub Tree API `https://api.github.com/repos/mehulmehul1/JLassets/git/trees/main?recursive=1`), dynamically index every file inside `anims/`, `kana/`, `models/`, and `textures/` so filenames match 100% automatically, while directly referencing these verified root files:
+- **NB3-Carved 3D Prop GLBs (at repo root):**
+  - `throne_monolith_4x3.glb` (the asymmetric fractured monolithic stone throne)
+  - `brutalist_pillar_4x3.glb` (monumental eroded brutalist concrete/rock cavern pier — instance endlessly down the infinite hall!)
+  - `cultist_mask_4x3.glb` (mouthless elongated black-chin Hammering Cult head mask)
+  - `cult_hammer_4x3.glb` (heavy rusted hand-forged ritual hammer)
+  - `cult_pauldron_4x3.glb` (nail-studded corroded iron shoulder armor)
+- **Kana Relighting & Perception Plates (at repo root + `kana/`):**
+  - `concept_chamber.png`, `chamber_base.png`, `chamber_light_off.png`, `chamber_depth.png`, `chamber_normals.png`, `chamber_wet_mask.png`
+  - Plus any decomposed linear light files inside `kana/` (e.g., `kana/light_overhead_lin.png`, `kana/light_meta.json`, `kana/chamber_off_matched.png`). If `kana/light_overhead_lin.png` is missing, compute the linear-space light difference `L = max(linear(chamber_base) - linear(chamber_light_off), 0)` automatically on GPU/Canvas at startup!
+- **Painting 2 Cosmic Eclipse & Character Surface Assets (at repo root):**
+  - `eclipse_orb_rgba.png` (colossal pitch-black cosmic eclipse orb + dull oxidized moss-green crescent + radial corona god-rays on transparent alpha)
+  - `eclipse_sky_360.png` (360° stippled obsidian & moss-green cosmic void sky dome)
+  - `character_charcoal_sheet.png` (2×2 single-pass PBR sheet: slice in-browser via offscreen Canvas into 4 seamless textures: Top-Left `Albedo`, Top-Right `Normal`, Bottom-Left `Height`, Bottom-Right `Roughness`, and wrap all ANNY characters in this sculpted soot/charcoal PBR shader!)
+- **Subdirectories (auto-matched from tree API):**
+  - `models/` → ANNY Mixamo-rigged character `.glb`s (Justice Lady + gaunt, sprinter, weird Hammering Cultists)
+  - `anims/` → Mixamo `.fbx` animation clips (`seated_idle`, `stand_up`, `death_collapse`, `crawl`, `creepy_walk`, `sprint`, `hammer_smash`)
+  - `textures/` → Sliced PBR maps (`05_wall_concrete_*`, `06_walkway_fissure_*`, `07_throne_stone_*`, `08_floor_grit_*`)
+
+Enforce strict PBR color spaces: `THREE.SRGBColorSpace` ONLY for albedos/color plates/sky/RGBA; `THREE.NoColorSpace` (linear) for all normals, heights, depths, roughness, wet masks, and linear light layers. Keep graceful fallbacks for any single missing file and log a clean `[ASSET MANIFEST]` summary to console.
+
+---
+
+### 2. THE SCREENPLAY (THE SOUL OF THE FILM — ADAPT EVERY EMOTIONAL BEAT)
+**"Narah Lore 1 / (7) THE JUSTICE LADY" (by Jinsen Parker, edited by kyumehul):**
+- **Setting:** An absurd, vast, eerie brutalist liminal concrete void—patches of dirt, grime, neglect, decay; metallic scent of rust and echoing clinking iron like whispers in an empty cathedral; high ceilings and impossible far-off upper clerestory light windows; time stands still, forgotten memories lingering in every dark corner.
+- **The Justice Lady:** A full-figured woman seated at the center on a fractured iron/stone monolith throne, wearing a dark weathered *saari*, a circular metal *nathni* on her nose, heavy nailed metal *kadas* on her wrists, and a black cloth *patti* blindfold over her eyes with faint drops of tears dripping through. Her head is pierced by a chaotic, jagged crown of rusty iron nails sticking out at odd angles—some bending under her hair, some driven deep into her scalp. In her left hand, inseparably attached since forever, hangs a trembling manual iron weighing scale (*taraazoo*) measuring unseen voices.
+- **The Invisible Sphere of the Universe:** Spinning slowly in front of her—invisible at first—radiating a terrifying spatial cacophony of human voices: an echoing dreamy little girl's voice (*"They use to hammer nails on my head......."*), distant laughter, cries of distress, gunshots, drowning gasps, protests. She breathes rapidly in stoic acceptance; dark lips shiver in low frequency, an unfinished smile, enduring the ritual because it is her cosmic occupation.
+- **The Hammering Cult:** Primordial pact-bound post-life creatures who faced the worst agonies, carrying humanity's final voices in the form of iron nails. Mouthless elongated black-chin faces, nail-armored shoulders and wrists, nails clutched in the left hand, a heavy hammer fused to the right. Each emerges from dark portals with an uncanny unique gait:
+  1. First crawls slowly across the floor, stands, separates a nail with two fingers, hammers her head (causing a visceral head *jhatka*), and crawls back into shadow.
+  2. Second glides gently and quietly to hammer and drift back.
+  3. Third sprints rapidly with echoing footsteps, hammers furiously, and flees.
+- **The Anomaly (The Weird One):** One creature acts strange—lost in thought, oblivious to the ritual. Rusty nails slip and drop from his hand; his hammer is broken, leaving only a splintered wooden stick fused to his arm. He walks straight past the Justice Lady, stands before the invisible sphere with his back to her, and reaches out with his broken arm to touch it.
+- **The Awakening (Morph into Painting 2):** The instant he touches it, the dull-glowing colossal **Sphere of the Universe** becomes visible to everyone—a towering black cosmic eclipse ringed by dull oxidized moss-green light and striated corona rays! He pushes it forward slowly. The room expands endlessly in both directions, distant brutalist walls receding into cosmic void over an infinite dark-mirror floor.
+- **The Rising & The Patti:** Suddenly the Justice Lady rises from the throne, pointing her right arm toward the colossal orb, small iron nails falling and clinking off her head as she advances across the endless mirror plane. Some cultists freeze in amazement while relentless others still leap to hammer her moving head. She stands before the towering orb shouting in a barely-audible low frequency. In the chaos, the Weird One slips behind her and rips off her **black *patti***. Eons of agony erupt in a deafeningly low, barely-audible sub-bass roar.
+- **The Last Nail & The Cycle:** A frantic cultist bounces in and hammers the final nail. She collapses dead onto the mirror floor in an expanding pool of dark blood. Shock and confusion silence the cult—who will take the nails now? New silhouettes continue emerging from the dark portals. Two faceless long-chin figures lock eyes in silent understanding. One slowly raises his hammer in a solemn gesture... *The ritual has to continue.*
+
+---
+
+### 3. INFINITE LIMINAL ARCHITECTURE & PROCEDURAL GEOMETRY
+Build an unforgettable, non-Euclidean, hyper-tactile environment fusing **image-calibrated reality** with **infinite procedural brutalism**:
+1. **Hero Foreground & Infinite Brutalist Extension:**
+   - Calibrate the central chamber foreground to `concept_chamber.png` / `chamber_base.png` using Kana's metric depth back-projection (`chamber_depth.png` + `chamber_normals.png`), seamlessly blended into an **infinite modular brutalist hall** stretching 120+ meters in both `+Z` and `-Z`:
+     - Instanced arrays (`InstancedMesh`) of `brutalist_pillar_4x3.glb` with subtle per-instance scale/rotation/erosion variation creating deep pitch-black recessed alcoves (cultist spawn portals).
+     - Towering brutalist concrete cross-ribs, high distant concrete walls pierced by faint **unreachable upper clerestory light-slit windows** leaking cold mist beams, and endless symmetrical rows of dead fluorescent cages receding into fog.
+     - **Hero Angled Overhead Fluorescent Tube** hanging crookedly above `throne_monolith_4x3.glb`, surrounded by procedural rusted conduit pipes, sagging cables, and periodic **dripping water droplets** that fall from ceiling ribs and trigger expanding concentric ripple rings in the puddles below!
+     - **Central Raised Fissure Walkway:** High-density subdivided slab displaced inward by `06_walkway_fissure_height.png` with an animated glossy viscous pitch-black liquid meniscus shader running down the jagged winding crack.
+     - **Non-Euclidean Liminal Expansion (Shot 08):** As the Justice Lady walks toward the awakened Eclipse Orb, subtly drive an eerie **dolly-zoom + receding distant-wall offset** so the hall perceptibly stretches into impossible infinity beneath her.
+2. **Hero Procedural Props & Secondary Micro-Geometry:**
+   - **Justice Lady's Chaotic Crown:** 85+ custom-generated forged square-shank iron nails with flat hammered heads (`InstancedMesh`, varied lengths 18–45cm, some bent sharply sideways, piercing her scalp at chaotic angles) attached to her `Head` bone.
+   - **Procedural Flowing *Saari* Cloth Simulation:** A multi-panel draped procedural cloth mesh anchored to her ANNY torso/waist/shoulder bones with real-time deterministic **Verlet / traveling-wave secondary cloth physics** and a sweeping dark floor-trailing train that recreates the iconic lone silhouette of **Painting 2**!
+   - **Coupled Double-Pendulum *Taraazoo* (Weighing Scale):** Procedurally built forged iron balance beam, fulcrum loop, triple thin chains, and twin hammered-iron concave pans attached to `LeftHand`, obeying harmonic pendulum physics—shivering continuously with unseen voice frequency and kicking violently on every hammer strike.
+   - **Facial & Wrist Details:** Removable **black *patti* cloth blindfold** (detaches with fluttering cloth physics in Shot 09), subtle glossy wet tear glints beneath the *patti*, circular iron ***nathni*** nose ring, and thick nail-studded ***kadas*** on forearms.
+   - **Cultist Attachments:** Parent `cultist_mask_4x3.glb` to `Head`, `cult_pauldron_4x3.glb` + procedural jagged iron nail clusters to `LeftShoulder`/`RightShoulder`/`ForeArms`, loose iron nail bundle to `LeftHand`, and `cult_hammer_4x3.glb` to `RightHand`—EXCEPT the Weird Cultist, who holds a **procedurally splintered broken wooden stick** while loose iron nails periodically slip from his left hand and bounce/clink deterministically on the concrete!
+
+---
+
+### 4. DISNEY'S 12 PRINCIPLES OF ANIMATION (APPLIED TO SURREAL HORROR)
+Do NOT play raw linear Mixamo loops like robots! Normalize all Mixamo `.fbx` bone names onto ANNY `.glb` skeletons (strip `mixamorig:` / `mixamorig_` / `mixamorig`, convert cm→m, strip XZ root motion from `Hips.position`, and drive EVERY `AnimationMixer` **deterministically via `mixer.setTime(localClipTime)`**), and build a **Procedural Master Animator Layer** on top enforcing ALL 12 principles:
+1. **Squash & Stretch:** Subtle anatomical spine compression & shoulder jolt on the Justice Lady on the exact impact frame of each hammer strike (`jhatka`), and coiled forward torso stretch on the Sprinter's lunge.
+2. **Anticipation:** Every hammer blow has a tense 5-frame wind-up pause at peak height (separating a nail, raising the hammer, holding breath) before snapping down; before the Justice Lady stands in Shot 08, her chest heaves, her head turns slowly toward the Eclipse, and the *taraazoo* stills for half a beat.
+3. **Staging:** Every shot frames unmistakable sculptural silhouettes against volumetric cone light, glowing puddles, or the towering moss-green eclipse—strict visual clarity and Kubrickian/Tarkovskian composition.
+4. **Pose-to-Pose + Straight Ahead:** Key dramatic beats (touching the sphere, pointing toward the eclipse, ripping off the *patti*, the final raised hammer) lock into stark, sculptural **Pose-to-Pose** beats; secondary motion (falling nails, fluttering *patti*, *saari* train ripples, dripping water, dust motes, corona rays) flows organically **Straight Ahead**.
+5. **Follow-Through & Overlapping Action:** Nail crown micro-rings 2 frames after head *jhatka*; *saari* cloth trails 5 frames behind torso rotation; *taraazoo* pans swing out-of-phase after hand motion; cultist pauldrons settle after hips stop.
+6. **Slow In & Slow Out:** Zero linear keyframes—use asymmetric cubic-bezier / quintic easing for every dolly, head turn, crawl cycle, and whip-fast hammer arc.
+7. **Arcs:** All hammer swings, reaching arms, head recoils, bouncing dropped nails, and camera crane sweeps follow weighted natural arcs.
+8. **Secondary Action:** Continuous stoic high-pitch rapid breathing in her ribs/shoulders, trembling low-frequency lips, tear glints, and shivering *taraazoo* communicating eons of hidden agony.
+9. **Timing & Rhythmic Contrast:** Hypnotic slow crawl → unsettling calm glide → shocking sprinter burst → suspended breathless awe at the Eclipse → 3-second dead-still silence before the final hammer rises.
+10. **Exaggeration:** Towering gaunt cult proportions, oversized jagged nail crown, colossal monolithic scale of the Painting 2 Eclipse dwarfing her tiny silhouette, visceral shockwave ripple across the entire mirror sea during her sub-bass roar.
+11. **Solid Drawing & Grounded Mass:** Strict foot-to-floor grounding, unmistakable heavy weight when she collapses dead onto the mirror floor, weighty brutalist mass on the stone throne.
+12. **Appeal:** Gallery-grade visual poetry in every single paused frame—you should want to frame any screenshot on a museum wall.
+
+---
+
+### 5. HIGHEST-QUALITY TSL WEBGPU SHADERS & CINEMA COLOR GRADING
+Architect the renderer in **Three.js WebGPU (`THREE.WebGPURenderer` + TSL)** (with seamless automatic WebGL2 fallback if WebGPU is unavailable in the preview iframe):
+1. **Kana's Exact Linear-Space Light Decomposition (TSL):**
+   - Dimming/flickering the overhead fluorescent tube (`k`) in strict linear space: `D = max(P + min(k - 1.0, 0.0) * L, 0.0)` (zero error at `k=1`, zero black-crush over-subtraction).
+   - Brightening only via reversible Reinhard HDR (`K = 0.97`) before adding positive light delta.
+   - Realistic electrical fluorescent fault flicker and final linear blackout (`k -> 0`) at Shot 07.
+2. **Depth-Reconstructed Glowing Orb Relighting & 18-Step Contact Shadows (TSL):**
+   - Reconstruct 3D surface positions from `chamber_depth.png`.
+   - Illuminate walls, monolith, and wet floor with **Diffuse + GGX specular (`roughness = 0.09` masked by `chamber_wet_mask.png`)**, **vertically stretched wet reflections**, **animated puddle ripple UV distortion**, and **18-step depth-buffer ray-marched contact shadows** cast by the glowing Sphere of the Universe!
+3. **Live TSL `reflector()` Infinite Mirror-Water Shader:**
+   - Organic reflective wet puddles flanking the fissure in Shots 01–06 → smoothly flooding into an **infinite razor-sharp dark-mirror water horizon** in Shots 07–11 with dark horizontal liquid streaks, thin luminous white horizon seam, and concentric shockwave ripples during nail drops and the Act 3 scream!
+4. **Henyey-Greenstein Anisotropic Volumetric Haze & Dust (TSL):**
+   - 8 depth-stacked drifting dust/ash layers + volumetric overhead spotlight cone using the **Henyey-Greenstein phase function** so only backlit haze catches the fluorescent cone and eclipse corona.
+5. **Sculpted Charcoal Character Shader (TSL):**
+   - Slice `character_charcoal_sheet.png` (2×2) into Albedo/Normal/Height/Roughness and combine with view-dependent cold Fresnel rim light + micro-grain soot shading on all ANNY `.glb` meshes.
+6. **Painting 2 Cosmic Eclipse Shader (TSL):**
+   - Combine `eclipse_sky_360.png` + `eclipse_orb_rgba.png` wrapped around a pitch-black 3D occulting void sphere, enhanced with slow-breathing dull oxidized moss-green crescent caustics, animated striated radial god-ray beams, and faint distant stars.
+7. **Cinema Post-Processing & 3-Act Color Grading (`THREE.PostProcessing`):**
+   - ACES/AgX Filmic tone mapping + selective thresholded anamorphic Bloom/Halation.
+   - **Physical Cinema Sensor Noise (TSL):** Linear-space Poisson **shot noise (`sqrt(signal)`) + read noise** layered with organic **stippled risograph / 35mm film grain** matching Painting 2's brushwork.
+   - Micro-chromatic aberration bursts on hammer impacts & sub-bass scream, shallow-DOF edge softness on macro close-ups, optical vignette, and `2.39:1` anamorphic cinema letterbox.
+   - **3-Act Dynamic Color Grade:**
+     - Shots 01–06: Pure **Silver-Halide Brutalist Monochrome** (velvety crushed ink blacks, cold chalk concrete).
+     - Shots 07–09: **Obsidian + Oxidized Moss-Green & Dusty-Gold Split-Tone** (locked to Painting 2).
+     - Shots 10–11: **Selective Crimson Bleed**—ONLY the expanding blood pool beneath her fallen head breaks through in deep arterial crimson-black!
+   - Also support **`[F]` White Liminal Room** (high-key bleached brutalist concrete alternate dimension from the script's opening line) and **`[G]` 640×360 Surveillance Cam** (barrel distortion, scanlines, low-sat telemetry).
+
+---
+
+### 6. FULL 12-SHOT DETERMINISTIC FILM TIMELINE (`0:00` – `3:00`, 180 SECONDS)
+Compute **EVERY SINGLE CAMERA, CHARACTER POSE, PHYSICS STATE, LIGHTING CUE, AND SUBTITLE** purely from `timelineTime` (`t` in `[0, 180]`) via `evaluateFilmAt(t)` so scrubbing backward or forward reconstructs any frame instantaneously with zero drift:
+
+- **SHOT 01 (`0:00–0:16`) — OPENING ESTABLISHING (PAINTING 1 EXACT FRAME):** Hypnotic ultra-slow anamorphic dolly down the central winding black fissure toward the Justice Lady silhouette beneath the flickering angled fluorescent tube; wet puddles mirror ceiling ribs; water droplet ripples; Courier titles fade cleanly: `NARAH LORE 1` → `(7) THE JUSTICE LADY`.
+- **SHOT 02 (`0:16–0:32`) — MACRO PORTRAIT: CROWN, TEARS & TARAAZOO:** Shallow-DOF slow orbit around her chaotic 85-nail iron crown, faint tears glinting beneath the black *patti*, shivering dark lips, slow tilt down to the trembling iron *taraazoo*. Echoing dreamy little girl's voice: *"They use to hammer nails on my head......."*
+- **SHOT 03 (`0:32–0:48`) — THE UNSEEN SPHERE & THE FIRST CRAWLER:** Slow push past her shoulder into the swirling heat-refraction shimmer of the invisible sphere, then deliberate pan into a pitch-black left alcove. Gaunt mouthless Cultist #1 (`crawl.fbx`) emerges painfully slowly across a reflective wet puddle.
+- **SHOT 04 (`0:48–1:04`) — THE FIRST STRIKE (`JHATKA`):** Visceral low-angle over-the-shoulder shot. Anticipation beat as the Crawler stands, separates a nail with two fingers, raises `cult_hammer_4x3.glb`, and strikes (`hammer_smash.fbx`). Micro slow-mo impact: metallic *CLINK-THUD*, camera recoil jolt, violent head *jhatka*, nail crown resonance, stoic breathless acceptance. He drops and crawls back into shadow.
+- **SHOT 05 (`1:04–1:22`) — SYMPHONY OF THE RITUAL (WALKER, SPRINTER & GOD'S-EYE):** Rhythmic cinema montage synced to escalating hammering cadence: serene lateral tracking shot of Cultist #2 (`creepy_walk.fbx`); shocking whip-pan burst of Cultist #3 (`sprint.fbx`) darting down the fissure, slamming fast, and fleeing; ascending overhead God's-eye crane shot revealing the absurd infinite array of pillars & cultists emerging from dark alcoves.
+- **SHOT 06 (`1:22–1:38`) — THE WEIRD ONE (BROKEN HAMMER):** Intimate tracking profile on `cultist_weird.glb` walking straight past the Justice Lady, oblivious to the ritual. Tight insert on rusty iron nails slipping from his left fingers and clinking onto the concrete, and his **splintered broken wooden stick**. He halts before the unseen sphere with his back to her and extends his broken arm.
+- **SHOT 07 (`1:38–1:58`) — THE COSMIC ECLIPSE AWAKENS (MORPH INTO PAINTING 2):** The exact millisecond his broken stick touches the sphere: the fluorescent tube violently stutters and dies (`k -> 0` linear blackout); the GGX 18-step contact-shadow orb ignites in oxidized moss-green across the concrete; sweeping anamorphic pullback as the chamber walls recede into infinite cosmic void (`eclipse_sky_360.png`), wet puddles surge into the **infinite mirror-water horizon**, and the colossal **Black-and-Moss-Green Eclipse Orb** (`eclipse_orb_rgba.png`) towers with striated radial god-rays! He pushes it forward slowly as every cultist freezes in stunned awe.
+- **SHOT 08 (`1:58–2:16`) — SHE RISES (EXACT ICONIC COMPOSITION OF PAINTING 2):** Breathtaking wide low-angle side shot locked verbatim to **Painting 2**: the Justice Lady rises (`stand_up.fbx`) off `throne_monolith_4x3.glb`, dozens of iron nails cascading and clinking onto the mirror water with concentric ripples. Trailing her sweeping Verlet-simulated dark *saari*, she walks forward pointing her right arm toward the colossal black-green eclipse orb—perfectly mirrored upside-down beneath her—as the infinite room subtly dolly-zooms into boundless space while two relentless cultists still dart in to hammer her.
+- **SHOT 09 (`2:16–2:30`) — THE BLACK PATTI FALLS:** Tense circular steadicam amidst the hammering chaos. The Weird One glides behind her and rips away the **black *patti* blindfold**—it flutters in slow motion onto the mirror floor. Tight intense push-in as eons of barely-audible **38Hz sub-bass anguish** erupt—violently vibrating the camera, flickering the corona beams, and sending dark concentric shockwaves across the entire mirror sea!
+- **SHOT 10 (`2:30–2:44`) — THE LAST NAIL & THE BLOOD POOL:** A frantic cultist darts from frame-left and delivers the final merciless hammer strike (`hammer_smash.fbx`). Heart-stopping slow-motion collapse (`death_collapse.fbx`) onto the mirror-water floor, *taraazoo* clattering beside her. Slow ascending overhead crane shot: a stark **deep crimson-black pool of blood** expands cleanly across the dark reflection—the ONLY splash of crimson in the entire film.
+- **SHOT 11 (`2:44–2:54`) — THE SILENCE & LOCKED EYES:** Dead, ringing silence—only dying iron wind and the dimming moss-green eclipse ember. Confused new silhouettes keep emerging from distant dark portals around her lifeless body. Tense anamorphic shot-reverse-shot between two faceless elongated-chin cultists locking eyes in silent understanding.
+- **SHOT 12 (`2:54–3:00`) — THE RAISED HAMMER (FINALE):** Slow low-angle hero frame: one faceless cultist slowly raises his rusted iron hammer straight up in a solemn gesture against the dying moss-green eclipse corona. Hard cut to pitch black. Courier title fades in: `THE RITUAL HAS TO CONTINUE.` → `THE END`.
+
+---
+
+### 7. CINEMA CONTROLS, STEP-INSIDE MODE, 3D SPATIAL AUDIO & VIDEO EXPORT
+1. **Minimalist Auto-Hiding Cinema UI** (fades out after 2.5s idle; toggle with `H`):
+   - `2.39:1` anamorphic letterbox bars (toggleable).
+   - Precision NLE Scrubber (`00:00.0 / 03:00.0`) with clickable **12 Shot Chapter markers**, `Space` Play/Pause, `0.25x / 0.5x / 1x` playback speed, Courier screenplay whisper captions, `[F]` White Liminal Room grade, `[G]` Security Cam mode, and prominent **`[E] STEP INSIDE`** ↔ **`[C] RETURN TO FILM`** button.
+   - **Fixed-Timestep Film Export (`Export 30fps WebM / Frames`):** Renders deterministically at `dt = 1/30` per frame (1080p) using `MediaRecorder` / frame download so the user can export a stutter-free master video file!
+2. **Step-Inside Exploration (`[E]`):**
+   - Releases camera seamlessly at current world coordinates (or drops cleanly to eye-level `1.68m`) with **WASD + Mouse PointerLock** grounded footsteps + **`[V]` Free-Fly Drone** (`Q/Z` vertical). Works both while the film plays live around you AND while paused (`Space`) in frozen bullet-time!
+3. **100% Browser-Native Timeline-Synced 3D Spatial Web Audio (`AudioContext` + HRTF `PannerNode` + Convolver Reverb):**
+   - Brutalist concrete cathedral convolution reverb + 50Hz/100Hz buzzing fluorescent tube + cosmic void drone shift in Shot 07.
+   - 3D positional soundscape radiating from the Sphere of the Universe (swirling dissonant vocal formants, muffled chaos swells, rhythmic rapid breathless panting, eerie reverberated dream-voice playback for *"They use to hammer nails on my head......."* at Shot 02).
+   - Timeline-exact metallic iron *CLINK-THUD* hammer strikes + bone-jolt sub-thud, cascading clinking nails in Shot 08, colossal cosmic eclipse swell at `1:38`, barely-audible trembling 38Hz infrasound roar at `2:18`, and stark ringing silence at `2:44`. Automatically mutes cleanly while paused or scrubbing, and tracks the viewer's ears in 3D when in **STEP INSIDE** mode.
+
+Architect this cleanly in modular TypeScript/JS files (`src/assets.ts`, `src/shaders.ts`, `src/world.ts`, `src/characters.ts`, `src/sequencer.ts`, `src/audio.ts`, `src/main.ts`), ensure zero TypeScript/WebGPU shader errors, and deliver a true masterpiece.

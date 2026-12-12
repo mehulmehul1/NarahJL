@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #030303;
+    color: #eceae4;
+    font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  }
+}
+
+.font-screenplay {
+  font-family: "Courier Prime", "Courier New", monospace;
+}
+
+.font-monument {
+  font-family: "Cinzel", Georgia, serif;
+}
+
+/* Custom sleek hairline range slider for NLE timeline */
+input[type="range"].cinema-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].cinema-scrubber::-webkit-slider-runnable-track {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+input[type="range"].cinema-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  background: #e6e3da;
+  border: 1px solid #050505;
+  margin-top: -4px;
+}
+
+input[type="range"].cinema-scrubber::-moz-range-track {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+input[type="range"].cinema-scrubber::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  background: #e6e3da;
+  border: 1px solid #050505;
+  border-radius: 0;
+}
