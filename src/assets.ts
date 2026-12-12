@@ -11,6 +11,7 @@ import {
 } from './neural/ntcDecoder';
 
 declare const __HAS_LOCAL_NTC__: boolean | undefined;
+declare const __CUSTOM_MOCAP_FILES__: string[] | undefined;
 
 export const ASSET_BASES = [
   '/jlassets/',
@@ -26,6 +27,19 @@ export type FilmAnimKey =
   | 'creepy_walk'
   | 'sprint'
   | 'hammer_smash';
+
+export type CustomMocapKey =
+  | 'crawler_ritual'
+  | 'weird_touch_push'
+  | 'weird_patti_rip'
+  | 'finisher_gesture';
+
+export const CUSTOM_MOCAP_KEYS: readonly CustomMocapKey[] = [
+  'crawler_ritual',
+  'weird_touch_push',
+  'weird_patti_rip',
+  'finisher_gesture',
+];
 
 export interface LoadedAnimSource {
   sourceType: 'fbx' | 'glb';
@@ -66,6 +80,7 @@ export interface AssetManifest {
     cultistWeird: THREE.Group | null;
   };
   animSources: Record<FilmAnimKey, LoadedAnimSource | null>;
+  customAnimSources: Partial<Record<CustomMocapKey, LoadedAnimSource>>;
   kana: {
     meta: KanaLightMeta;
   };
@@ -483,6 +498,36 @@ export async function loadAllAssets(
     }),
   ]);
 
+  // Optional Drop-In Custom Mocap Slots (`crawler_ritual`, `weird_touch_push`, `weird_patti_rip`, `finisher_gesture`):
+  // Only fetches clips detected on disk via Vite's `__CUSTOM_MOCAP_FILES__` — ZERO console 404 warnings when absent!
+  const customAnimSources: Partial<Record<CustomMocapKey, LoadedAnimSource>> = {};
+  const availableCustomKeys = (
+    typeof __CUSTOM_MOCAP_FILES__ !== 'undefined' && Array.isArray(__CUSTOM_MOCAP_FILES__)
+      ? __CUSTOM_MOCAP_FILES__
+      : []
+  ).filter((k): k is CustomMocapKey => (CUSTOM_MOCAP_KEYS as readonly string[]).includes(k));
+
+  if (availableCustomKeys.length > 0) {
+    await Promise.all(
+      availableCustomKeys.map(async (customKey) => {
+        try {
+          const fbxRoot = await loadFbxUrl(fbxLoader, `${ASSET_BASES[0]}anims/${customKey}.fbx`);
+          if (fbxRoot.animations && fbxRoot.animations.length > 0) {
+            customAnimSources[customKey] = {
+              sourceType: 'fbx',
+              fbxRoot,
+              clip: fbxRoot.animations[0],
+            };
+            loadedCount++;
+            fbxLoaded++;
+          }
+        } catch {
+          // Silently ignore optional custom clip errors
+        }
+      }),
+    );
+  }
+
   // When trained NTC latent grids (~350 KB total) are present, skip heavy 4K artist PNG loads!
   let wallConcreteSet: SlicedPbrSet;
   let walkwayFissureSet: { albedo: THREE.Texture; normal: THREE.Texture; height: THREE.Texture };
@@ -560,6 +605,7 @@ export async function loadAllAssets(
       sprint: animSprint,
       hammer_smash: animHammer,
     },
+    customAnimSources,
     kana: { meta },
     charcoal: charcoalSet,
     ntc: ntcBundle,

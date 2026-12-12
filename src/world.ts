@@ -55,7 +55,6 @@ export interface FilmWorld {
     state: WorldTimelineState,
     t: number,
     camera: THREE.Camera,
-    whiteLiminal: boolean,
     jlCrownWorldPos?: THREE.Vector3,
     neuralMix?: number,
     debugMode?: 0 | 1 | 2,
@@ -242,6 +241,24 @@ export function createFilmWorld(
       useVertexColor: false,
       bumpScale: 0.048,
       moistureHeight: 1.35,
+      dissolveWithEclipse: false,
+      morphWithEclipse: true,
+      ntcMat: ntcWall,
+      rc3d,
+    },
+  );
+
+  const perimeterPierMat = createHybridArchitectureMaterial(
+    assets.pbr.wallConcrete,
+    NEURAL_PILLAR_STONE,
+    neuralFluid,
+    uniforms,
+    {
+      tintHex: 0x525c54,
+      uvScale: 0.32,
+      useVertexColor: true,
+      bumpScale: 0.060,
+      moistureHeight: 2.2,
       dissolveWithEclipse: false,
       morphWithEclipse: true,
       ntcMat: ntcWall,
@@ -658,13 +675,39 @@ export function createFilmWorld(
   eclipseGroup.position.set(0.4, 1.65, 0.8);
   scene.add(eclipseGroup);
 
-  // True 3D volumetric bounding sphere (radius 3.0m -> inner occulting planetary sphere radius = 1.185m, diameter = 2.37m).
+  // True 16-step 3D volumetric raymarched bounding sphere (radius 3.0m -> inner obsidian planet radius = 1.185m).
   // At eclipseScale = 7.6 in Shot 08, 3D planetary orb diameter = 18.0m and full volumetric corona = 45.6m!
-  const eclipseCoronaMat = createLiveNeuralEclipseOrbMaterial(uniforms);
+  const eclipseCoronaMat = createLiveNeuralEclipseOrbMaterial(uniforms, isSoftwareGl);
   const eclipseCoronaPlane = new THREE.Mesh(new THREE.SphereGeometry(3.0, 64, 48), eclipseCoronaMat);
   eclipseCoronaPlane.frustumCulled = false;
   eclipseCoronaPlane.renderOrder = 2;
   eclipseGroup.add(eclipseCoronaPlane);
+
+  // 6 ghostly distant weathered monolith perimeter piers flanking Act 2's mirror sea (central horizon stays wide open!)
+  const eclipsePerimeterGroup = new THREE.Group();
+  eclipsePerimeterGroup.name = 'Act2PerimeterMonoliths';
+  eclipsePerimeterGroup.visible = false;
+  const perimeterCoords: readonly [number, number, number, number][] = [
+    [-14.5, -15.0, 6.2, 0.35],
+    [14.8, -16.5, 5.8, -0.45],
+    [-16.5, -23.0, 7.6, 1.15],
+    [17.2, -24.5, 7.1, 2.05],
+    [-14.0, -31.5, 6.8, -1.2],
+    [15.2, -32.0, 6.4, 0.78],
+  ];
+  const perimeterPiers = new THREE.InstancedMesh(pillarGeo, perimeterPierMat, perimeterCoords.length);
+  for (let i = 0; i < perimeterCoords.length; i++) {
+    const [px, pz, pyScale, rotY] = perimeterCoords[i];
+    dummy.position.set(px, 0, pz);
+    dummy.rotation.set(0, rotY, 0);
+    dummy.scale.set(2.35, pyScale, 2.25);
+    dummy.updateMatrix();
+    perimeterPiers.setMatrixAt(i, dummy.matrix);
+  }
+  perimeterPiers.instanceMatrix.needsUpdate = true;
+  perimeterPiers.computeBoundingSphere();
+  eclipsePerimeterGroup.add(perimeterPiers);
+  scene.add(eclipsePerimeterGroup);
 
   // Audio/Strike-Coupled Pixel-Net Unseen Sphere of the Universe (Snell refraction + Jacobian caustics)
   const invisibleSphere = new THREE.Mesh(
@@ -719,7 +762,7 @@ export function createFilmWorld(
   const hemi = new THREE.HemisphereLight(0x8894a0, 0x0b0c0e, 0.14);
   scene.add(hemi);
 
-  const tubeSpot = new THREE.SpotLight(0xf3f6fa, 118, 44, Math.PI * 0.42, 0.78, 1.32);
+  const tubeSpot = new THREE.SpotLight(0xf3f6fa, 96, 44, Math.PI * 0.34, 0.62, 1.32);
   tubeSpot.position.set(0.0, 5.25, -4.85);
   tubeSpot.target.position.set(0.0, 0.45, -5.15);
   if (!isSoftwareGl) {
@@ -754,19 +797,17 @@ export function createFilmWorld(
     state: WorldTimelineState,
     t: number,
     camera: THREE.Camera,
-    whiteLiminal: boolean,
     jlCrownWorldPos?: THREE.Vector3,
     neuralMix = 1.0,
     debugMode: 0 | 1 | 2 = 0,
   ) => {
     const k = state.fluorescentK;
     const isDebug = debugMode !== 0;
-    tubeSpot.intensity = 118 * k;
-    // Protect Painting 1 Chiaroscuro: when 3D RC-GI is active (`neuralMix > 0`), dial down fake bounce fill by 62%
-    // so real pillar-occluded floor & fluorescent bounce replaces fake fill light while preserving inner-pier relief!
+    tubeSpot.intensity = 96 * k;
+    // Slash fake throneBounce fill by 88% when 3D RC-GI is active (`neuralMix = 1`) so real pillar-occluded bounce dominates!
     throneBounce.intensity =
-      15.0 * (1.0 - 0.62 * neuralMix) * k * (1 - state.eclipseMix) +
-      2.4 * (1.0 - 0.55 * neuralMix) * state.orbGlow;
+      15.0 * (1.0 - 0.88 * neuralMix) * k * (1 - state.eclipseMix) +
+      2.4 * (1.0 - 0.85 * neuralMix) * state.orbGlow;
     heroTubeMat.color.setRGB(
       Math.min(1, 0.08 + 0.92 * k),
       Math.min(1, 0.08 + 0.94 * k),
@@ -804,10 +845,11 @@ export function createFilmWorld(
     invisibleSphere.rotation.y = t * 0.45;
     invisibleSphere.rotation.x = Math.sin(t * 0.35) * 0.25;
 
-    // Painting 2 Planetary Eclipse Orb & Corona
+    // Painting 2 Planetary Eclipse Orb, Corona, & Ghostly Distant Perimeter Monoliths
     const showEclipse = state.orbGlow > 0.004;
     eclipseGroup.visible = showEclipse;
     eclipseSky.visible = state.eclipseMix > 0.01;
+    eclipsePerimeterGroup.visible = state.eclipseMix > 0.72;
     eclipseGroup.position.set(
       state.eclipsePosition.x,
       state.eclipsePosition.y,
@@ -820,7 +862,8 @@ export function createFilmWorld(
       state.eclipsePosition.y,
       state.eclipsePosition.z,
     );
-    orbPoint.intensity = state.orbGlow * 185.0;
+    // Dial direct orbPoint down from 185 -> 68 when 3D RC-GI is active so real moss-green sky/orb GI wraps actors!
+    orbPoint.intensity = state.orbGlow * THREE.MathUtils.lerp(185.0, 68.0, neuralMix);
 
     // Drifting cathedral dust motes in central shaft (color & opacity driven live via TSL uniforms!)
     for (let i = 0; i < DUST_COUNT; i++) {
@@ -884,33 +927,27 @@ export function createFilmWorld(
     }
 
     // Atmosphere & Chiaroscuro Lighting Envelope
-    if (whiteLiminal) {
-      (scene.background as THREE.Color).setHex(0xd6d9dc);
-      (scene.fog as THREE.FogExp2).color.setHex(0xd6d9dc);
-      (scene.fog as THREE.FogExp2).density = 0.017;
-      hemi.intensity = 1.25;
-    } else {
-      const bgR = THREE.MathUtils.lerp(0.008, 0.005, state.eclipseMix);
-      const bgG = THREE.MathUtils.lerp(0.009, 0.012, state.eclipseMix);
-      const bgB = THREE.MathUtils.lerp(0.010, 0.006, state.eclipseMix);
-      (scene.background as THREE.Color).setRGB(bgR, bgG, bgB);
-      (scene.fog as THREE.FogExp2).color.setRGB(bgR, bgG, bgB);
-      (scene.fog as THREE.FogExp2).density = THREE.MathUtils.lerp(0.028, 0.0052, state.eclipseMix);
-      // Protect Painting 1 chiaroscuro: dial hemi down to 0.04 in Act I when 3D RC-GI is active!
-      const act1Hemi = THREE.MathUtils.lerp(0.13, 0.04, neuralMix);
-      const act2Hemi = THREE.MathUtils.lerp(0.28, 0.16, neuralMix);
-      hemi.intensity = THREE.MathUtils.lerp(act1Hemi, act2Hemi, state.eclipseMix);
-      rimDir.color.setRGB(
-        THREE.MathUtils.lerp(0.66, 0.56, state.eclipseMix),
-        THREE.MathUtils.lerp(0.72, 0.78, state.eclipseMix),
-        THREE.MathUtils.lerp(0.78, 0.38, state.eclipseMix),
-      );
-      rimDir.intensity = THREE.MathUtils.lerp(
-        0.36 * Math.max(k, 0.22),
-        1.25 * Math.max(state.orbGlow, 0.22),
-        state.eclipseMix,
-      );
-    }
+    const bgR = THREE.MathUtils.lerp(0.008, 0.005, state.eclipseMix);
+    const bgG = THREE.MathUtils.lerp(0.009, 0.012, state.eclipseMix);
+    const bgB = THREE.MathUtils.lerp(0.010, 0.006, state.eclipseMix);
+    (scene.background as THREE.Color).setRGB(bgR, bgG, bgB);
+    (scene.fog as THREE.FogExp2).color.setRGB(bgR, bgG, bgB);
+    (scene.fog as THREE.FogExp2).density = THREE.MathUtils.lerp(0.028, 0.0052, state.eclipseMix);
+    // Protect Painting 1 chiaroscuro: dial Act 1 hemi down to 0.025 when 3D RC-GI is active so real bounce shines!
+    const act1Hemi = THREE.MathUtils.lerp(0.13, 0.025, neuralMix);
+    const act2Hemi = THREE.MathUtils.lerp(0.28, 0.10, neuralMix);
+    hemi.intensity = THREE.MathUtils.lerp(act1Hemi, act2Hemi, state.eclipseMix);
+    rimDir.color.setRGB(
+      THREE.MathUtils.lerp(0.66, 0.56, state.eclipseMix),
+      THREE.MathUtils.lerp(0.72, 0.78, state.eclipseMix),
+      THREE.MathUtils.lerp(0.78, 0.38, state.eclipseMix),
+    );
+    const act2Rim = THREE.MathUtils.lerp(1.25, 0.52, neuralMix);
+    rimDir.intensity = THREE.MathUtils.lerp(
+      0.32 * Math.max(k, 0.22),
+      act2Rim * Math.max(state.orbGlow, 0.22),
+      state.eclipseMix,
+    );
   };
 
   const dispose = () => {

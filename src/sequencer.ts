@@ -3,14 +3,18 @@ import { evaluateTimeline, HAMMER_STRIKES, type FilmFrameState } from './timelin
 import type { FilmUniforms } from './shaders';
 import type { FilmWorld } from './world';
 import type { FilmCharacters } from './characters';
-import type { SpatialFilmAudio } from './audio';
+import type { AudioLiveTelemetry, SpatialFilmAudio } from './audio';
 import type { FluidImpulse, HandwiredNeuralFluid } from './neural/handwiredFluid';
 import type { RadianceCascades3D } from './neural/radianceCascades3D';
-import { evaluateCoupledSpineJhatka } from './neural/neuralMotion';
-import { evaluateJusticeLadyFacialState } from './neural/facialRig';
+import {
+  HERO_SHROUD_IDS,
+  type HeroShroudId,
+  type NedoClothStepInput,
+  type NedoClothSystem,
+  type ShroudAnchorInput,
+} from './neural/nedoCloth';
 
 export interface SequencerVisualFlags {
-  whiteLiminal: boolean;
   surveillance: boolean;
   stepInside: boolean;
   neuralMix: number;
@@ -31,11 +35,12 @@ export interface FilmSequencer {
     },
     dt?: number,
   ) => FilmFrameState;
+  getLatestAudioContext: () => AudioLiveTelemetry;
 }
 
 /**
  * Master deterministic sequencer connecting `timeline.ts` -> `shaders.ts`, `characters.ts`,
- * `world.ts`, `audio.ts` telemetry, `handwiredFluid.ts`, and optical camera choreography.
+ * `world.ts`, `nedoCloth.ts`, `audio.ts` telemetry, `handwiredFluid.ts`, and optical camera choreography.
  */
 export function createFilmSequencer(
   uniforms: FilmUniforms,
@@ -44,6 +49,7 @@ export function createFilmSequencer(
   neuralFluid: HandwiredNeuralFluid,
   rc3d: RadianceCascades3D,
   audio: SpatialFilmAudio,
+  nedoCloth: NedoClothSystem,
 ): FilmSequencer {
   const _targetPos = new THREE.Vector3();
   const _targetLook = new THREE.Vector3();
@@ -53,6 +59,48 @@ export function createFilmSequencer(
   const _rollQuat = new THREE.Quaternion();
   const _zAxis = new THREE.Vector3(0, 0, 1);
   const _crownWorldPos = new THREE.Vector3();
+  const _jlHeadPos = new THREE.Vector3();
+
+  const _shroudInputs = {} as Record<HeroShroudId, ShroudAnchorInput>;
+  for (const id of HERO_SHROUD_IDS) {
+    _shroudInputs[id] = {
+      visible: false,
+      leftShoulder: new THREE.Vector3(),
+      rightShoulder: new THREE.Vector3(),
+      spineTop: new THREE.Vector3(),
+      facingYaw: 0,
+      speedBoost: 0,
+    };
+  }
+  const _clothInput: NedoClothStepInput = {
+    t: 0,
+    dt: 1 / 60,
+    jlWaistPos: new THREE.Vector3(),
+    jlFacingYaw: 0,
+    jlStandProgress: 0,
+    jlDead: false,
+    jlSaariWind: 0,
+    jlHeadPos: new THREE.Vector3(),
+    jlHeadQuat: new THREE.Quaternion(),
+    jlTorsoA: new THREE.Vector3(),
+    jlTorsoB: new THREE.Vector3(),
+    jlLeftLegA: new THREE.Vector3(),
+    jlLeftLegB: new THREE.Vector3(),
+    jlRightLegA: new THREE.Vector3(),
+    jlRightLegB: new THREE.Vector3(),
+    weirdPullHandPos: new THREE.Vector3(),
+    throneVisible: true,
+    screamIntensity: 0,
+    eclipseMix: 0,
+    shrouds: _shroudInputs,
+  };
+
+  const _audioContext: AudioLiveTelemetry = {
+    jlHeadPos: _jlHeadPos,
+    hyperventilation: 0,
+    floorContacts: [],
+    clothVelocityEnergy: 0,
+  };
 
   const evaluateFilmAt = (
     t: number,
@@ -110,7 +158,6 @@ export function createFilmSequencer(
     uniforms.uMonochrome.value = frame.grade.monochrome;
     uniforms.uMossSplit.value = frame.grade.mossSplit;
     uniforms.uCrimsonBleed.value = frame.grade.crimsonBleed;
-    uniforms.uWhiteLiminal.value = flags.whiteLiminal ? 1.0 : 0.0;
     uniforms.uSurveillance.value = flags.surveillance ? 1.0 : 0.0;
     uniforms.uNeuralMix.value = flags.neuralMix;
     uniforms.uDebugMode.value = flags.debugMode;
@@ -121,23 +168,6 @@ export function createFilmSequencer(
     uniforms.uDofBlur.value = flags.stepInside ? 0.0 : frame.camera.dofBlur;
     uniforms.uFocusDistance.value = frame.camera.focusDistance;
     uniforms.uCutToBlack.value = flags.stepInside ? 0.0 : frame.grade.cutToBlack;
-
-    // Module 2: Deterministic micro-facial expression uniforms (breath flare, lip shiver, unfinished smile, jaw open, eye squint)
-    const coupledSpine = evaluateCoupledSpineJhatka(
-      frame.t,
-      frame.justiceLady.dead,
-      frame.justiceLady.screamIntensity,
-    );
-    const facial = evaluateJusticeLadyFacialState(
-      frame.t,
-      frame.justiceLady,
-      coupledSpine.hyperventilation,
-    );
-    uniforms.uJlBreathFlare.value = facial.breathFlare;
-    uniforms.uJlLipShiver.value = facial.lipShiver;
-    uniforms.uJlUnfinishedSmile.value = facial.unfinishedSmile;
-    uniforms.uJlJawOpen.value = facial.jawOpen;
-    uniforms.uJlEyeSquint.value = facial.eyeSquint;
 
     // 2. Update Directed Camera (unless exploring in Step-Inside mode)
     if (!flags.stepInside) {
@@ -164,7 +194,7 @@ export function createFilmSequencer(
       camera.updateProjectionMatrix();
     }
 
-    // 3. Update Characters FIRST so World & Neural Fluid receive exact live bone & crown positions!
+    // 3. Update Characters FIRST so World, NeDO Cloth & Neural Fluid receive exact live bone positions!
     characters.update(
       frame.justiceLady,
       frame.cultists,
@@ -177,13 +207,24 @@ export function createFilmSequencer(
       frame.world,
       frame.t,
       camera,
-      flags.whiteLiminal,
       _crownWorldPos,
       flags.neuralMix,
       flags.debugMode,
     );
 
-    // 4. Gather live physical impulses & step the `handwired` Per-Pixel Neural Fluid GPU pass!
+    // 4. Step real WebGPU `NeDO` Cloth Physics (4.85m Saari train, Black Patti rip, 4 Hero Cultist shrouds)
+    characters.fillNedoClothInput(
+      _clothInput,
+      frame.justiceLady,
+      frame.cultists,
+      frame.world,
+      world.throneGroup.visible,
+      frame.t,
+      dt,
+    );
+    nedoCloth.step(_clothInput);
+
+    // 5. Gather live physical impulses & step the `handwired` Per-Pixel Neural Fluid GPU pass!
     const impulses: FluidImpulse[] = characters.getFloorContactImpulses(frame.t);
 
     // Periodic Act I ceiling drip splashing into left puddle at (-2.9, 1.5)
@@ -220,7 +261,7 @@ export function createFilmSequencer(
       impulses,
     });
 
-    // 5. Run Real-Time 3D Voxel Radiance Cascades Multi-Bounce GI (L2 -> L1 -> L0)!
+    // 6. Run Real-Time 3D Voxel Radiance Cascades Multi-Bounce GI (L2 -> L1 -> L0)!
     rc3d.update(frame.t, {
       fluorescentK: frame.world.fluorescentK,
       eclipseMix: frame.world.eclipseMix,
@@ -235,13 +276,21 @@ export function createFilmSequencer(
       bloodCenterZ: bloodZ,
       bloodRadius: frame.world.bloodPoolRadius,
       crimsonBleed: frame.grade.crimsonBleed,
-      whiteLiminal: flags.whiteLiminal,
       throneVisible: world.throneGroup.visible,
       actors: characters.getActiveActorOccluders(),
     });
 
+    // 7. Snapshot live audio telemetry (bone head position, hyperventilation, footsteps, cloth velocity)
+    characters.getJusticeLadyHeadWorldPos(_jlHeadPos);
+    _audioContext.hyperventilation = characters.getHyperventilation();
+    _audioContext.floorContacts = impulses;
+    _audioContext.clothVelocityEnergy = nedoCloth.getClothVelocityEnergy();
+
     return frame;
   };
 
-  return { evaluateFilmAt };
+  return {
+    evaluateFilmAt,
+    getLatestAudioContext: () => _audioContext,
+  };
 }

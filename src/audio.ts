@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { HAMMER_STRIKES, type FilmFrameState, type SphereBurstKind } from './timeline';
+import type { FloorContactKind, FluidImpulse } from './neural/handwiredFluid';
+import { PATTI_UNPIN_TIME } from './neural/nedoCloth';
 
 type OptionalAudioSlot = 'little_girl_vo' | 'hammer_strike';
 
@@ -8,14 +10,60 @@ const DROP_IN_AUDIO_URLS: Record<OptionalAudioSlot, string> = {
   hammer_strike: '/jlassets/audio/hammer_strike.mp3',
 };
 
+export interface BreathAudioEnvelope {
+  rateHz: number;
+  gain: number;
+  formantHz: number;
+  snoreFlutter: number;
+}
+
+export interface AudioLiveTelemetry {
+  jlHeadPos: THREE.Vector3;
+  hyperventilation: number;
+  floorContacts: readonly FluidImpulse[];
+  clothVelocityEnergy: number;
+}
+
 /**
- * AAA Procedural Cathedral Foley + Synced Sphere Voice Bursts + Optional Drop-In VO/SFX Slots:
+ * Pure screenplay breath envelope for Justice Lady:
+ *  - Baseline: heavy labored snoring breath at `0.31 Hz` with raspy `32 Hz` inhale snore flutter.
+ *  - Fear lead-up (2.8s before every strike / Sphere burst): accelerates smoothly up to `1.85 Hz`
+ *    rapid trembling fear panting with wider formant opening.
+ *  - Death (`dead || t >= 153.2s`): cuts completely dead.
+ */
+export function evaluateBreathAudioEnvelope(
+  t: number,
+  dead: boolean,
+  hyperventilation: number,
+): BreathAudioEnvelope {
+  if (dead || t >= 153.2) {
+    return { rateHz: 0, gain: 0, formantHz: 260, snoreFlutter: 0 };
+  }
+  const h = Math.max(0, Math.min(1, Number.isFinite(hyperventilation) ? hyperventilation : 0));
+  const rateHz = 0.31 + h * (1.85 - 0.31);
+  const gain = 0.085 + h * 0.145;
+  const formantHz = 270 + h * 290;
+  const snoreFlutter = Math.max(0, 1 - h * 1.35);
+  return { rateHz, gain, formantHz, snoreFlutter };
+}
+
+const FOOTSTEP_COOLDOWN_S: Record<Exclude<FloorContactKind, 'nail'>, number> = {
+  crawl: 0.48,
+  walk: 0.42,
+  sprint: 0.19,
+  wade: 0.46,
+};
+
+/**
+ * AAA Procedural Cathedral Foley + Synced Sphere Voice Bursts + Screenplay Spatial Audio:
  * - Brutalist cathedral synthetic convolution reverb (3.4s metallic tail)
  * - 50Hz / 100Hz buzzing overhead fluorescent tube (cuts dead at Shot 07 blackout)
  * - Cosmic Eclipse low void drone swell (Shot 07+)
  * - 3D HRTF PannerNode radiating vocal formant cacophony from the Sphere of the Universe
- * - Distinct synced Sphere voice burst on every cultist strike (Refinement #6):
- *   echoing distant laugh -> muffled gunshot pop -> drowning gasp -> sudden vacuum silence on Final Nail!
+ * - Distinct synced Sphere voice burst on every cultist strike (Refinement #6)
+ * - Justice Lady 3D HRTF snoring-to-fear breathing (0.31Hz -> 1.85Hz -> dead at 153.2s)
+ * - 3D positional wet crawling / walking / sprinting / wading footsteps driven by live bone contacts
+ * - Live NeDO cloth wind-snap friction layer + Shot 09 Black Patti two-stage RIP-SNAP
  * - Optional drop-in audio files in `/jlassets/audio/*.mp3` automatically override procedural fallbacks when present
  */
 export class SpatialFilmAudio {
@@ -23,12 +71,21 @@ export class SpatialFilmAudio {
   private masterGain: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
   private spherePanner: PannerNode | null = null;
+  private jlBreathPanner: PannerNode | null = null;
 
   private tubeGain: GainNode | null = null;
   private voidDroneGain: GainNode | null = null;
   private sphereVoiceGain: GainNode | null = null;
   private subRoarGain: GainNode | null = null;
   private tinnitusGain: GainNode | null = null;
+
+  private breathCycleGain: GainNode | null = null;
+  private breathNasalFilter: BiquadFilterNode | null = null;
+  private breathSnoreGain: GainNode | null = null;
+  private breathTremorGain: GainNode | null = null;
+
+  private clothFoleyGain: GainNode | null = null;
+  private clothFilter: BiquadFilterNode | null = null;
 
   private dropInBuffers: Partial<Record<OptionalAudioSlot, AudioBuffer>> = {};
   private noiseBuffer: AudioBuffer | null = null;
@@ -39,10 +96,13 @@ export class SpatialFilmAudio {
   private muted = false;
   private initialized = false;
   private lastT = -1;
+  private breathPhase = 0;
   private dreamWhisperTriggered = false;
   private vacuumSilenceUntil = -1;
+  private actorStepCooldowns = new Map<string, number>();
   private _forward = new THREE.Vector3();
   private _up = new THREE.Vector3();
+  private _fallbackHeadPos = new THREE.Vector3();
 
   public unlock(): void {
     if (this.initialized) {
@@ -84,7 +144,7 @@ export class SpatialFilmAudio {
       reverbMix.connect(master);
       this.reverbNode = reverb;
 
-      // Shared white-noise buffer for procedural breaths, gunshots, gasps, and vocal formants
+      // Shared white-noise buffer for procedural breaths, footsteps, cloth foley, gunshots, gasps, and vocal formants
       const noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
       const nd = noiseBuf.getChannelData(0);
       for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
@@ -203,6 +263,92 @@ export class SpatialFilmAudio {
       tinGain.connect(master);
       tinOsc.start();
       this.tinnitusGain = tinGain;
+
+      // 6. Justice Lady 3D HRTF Snoring-to-Fear Breathing (0.31Hz baseline -> 1.85Hz panic -> dead at 153.2s)
+      const breathPanner = ctx.createPanner();
+      breathPanner.panningModel = 'HRTF';
+      breathPanner.distanceModel = 'inverse';
+      breathPanner.refDistance = 1.6;
+      breathPanner.maxDistance = 32.0;
+      breathPanner.positionX.value = 0;
+      breathPanner.positionY.value = 1.45;
+      breathPanner.positionZ.value = -5.4;
+      breathPanner.connect(master);
+      breathPanner.connect(reverb);
+      this.jlBreathPanner = breathPanner;
+
+      const breathCycle = ctx.createGain();
+      breathCycle.gain.value = 0.0;
+      breathCycle.connect(breathPanner);
+      this.breathCycleGain = breathCycle;
+
+      const breathNoise = ctx.createBufferSource();
+      breathNoise.buffer = noiseBuf;
+      breathNoise.loop = true;
+
+      const nasalFilter = ctx.createBiquadFilter();
+      nasalFilter.type = 'lowpass';
+      nasalFilter.frequency.value = 280;
+      nasalFilter.Q.value = 2.2;
+      breathNoise.connect(nasalFilter);
+      nasalFilter.connect(breathCycle);
+      this.breathNasalFilter = nasalFilter;
+
+      // Raspy 32Hz inhale snoring rattle channel
+      const snoreBp = ctx.createBiquadFilter();
+      snoreBp.type = 'bandpass';
+      snoreBp.frequency.value = 620;
+      snoreBp.Q.value = 5.2;
+      const snoreMod = ctx.createGain();
+      snoreMod.gain.value = 0.0;
+      const snoreLfo = ctx.createOscillator();
+      snoreLfo.type = 'triangle';
+      snoreLfo.frequency.value = 32.0;
+      const snoreLfoAmp = ctx.createGain();
+      snoreLfoAmp.gain.value = 0.45;
+      snoreLfo.connect(snoreLfoAmp);
+      snoreLfoAmp.connect(snoreMod.gain);
+      breathNoise.connect(snoreBp);
+      snoreBp.connect(snoreMod);
+      snoreMod.connect(breathCycle);
+      snoreLfo.start();
+      this.breathSnoreGain = snoreMod;
+
+      // Subtle trembling vocal-cord fear shiver during rapid panting
+      const tremorOsc = ctx.createOscillator();
+      tremorOsc.type = 'triangle';
+      tremorOsc.frequency.value = 148;
+      const tremorBp = ctx.createBiquadFilter();
+      tremorBp.type = 'bandpass';
+      tremorBp.frequency.value = 460;
+      tremorBp.Q.value = 4.0;
+      const tremorGain = ctx.createGain();
+      tremorGain.gain.value = 0.0;
+      tremorOsc.connect(tremorBp);
+      tremorBp.connect(tremorGain);
+      tremorGain.connect(breathCycle);
+      tremorOsc.start();
+      this.breathTremorGain = tremorGain;
+
+      breathNoise.start();
+
+      // 7. Live NeDO Cloth Wind-Snap Friction Foley Layer (modulated by `clothVelocityEnergy`)
+      const clothNoise = ctx.createBufferSource();
+      clothNoise.buffer = noiseBuf;
+      clothNoise.loop = true;
+      const clothBp = ctx.createBiquadFilter();
+      clothBp.type = 'bandpass';
+      clothBp.frequency.value = 420;
+      clothBp.Q.value = 1.9;
+      const clothGain = ctx.createGain();
+      clothGain.gain.value = 0.0;
+      clothNoise.connect(clothBp);
+      clothBp.connect(clothGain);
+      clothGain.connect(master);
+      clothGain.connect(reverb);
+      clothNoise.start();
+      this.clothFilter = clothBp;
+      this.clothFoleyGain = clothGain;
 
       this.initialized = true;
       void this.probeOptionalDropInAudio(ctx);
@@ -362,6 +508,8 @@ export class SpatialFilmAudio {
       this.vacuumSilenceUntil = now + 2.4;
       this.sphereVoiceGain?.gain.setTargetAtTime(0.0001, now, 0.015);
       this.voidDroneGain?.gain.setTargetAtTime(0.0001, now, 0.02);
+      this.breathCycleGain?.gain.setTargetAtTime(0.0001, now, 0.015);
+      this.clothFoleyGain?.gain.setTargetAtTime(0.0001, now, 0.02);
       return;
     }
 
@@ -444,6 +592,168 @@ export class SpatialFilmAudio {
     }
   }
 
+  /**
+   * 3D HRTF positional wet crawling / walking / sprinting / wading cultist footsteps
+   * driven directly by live ANNY bone floor contacts (`getFloorContactImpulses`).
+   */
+  public triggerFloorFootstep(
+    worldX: number,
+    worldZ: number,
+    kind: Exclude<FloorContactKind, 'nail'>,
+    intensity: number,
+  ): void {
+    if (!this.ctx || !this.masterGain || !this.reverbNode || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const clampedInt = Math.max(0.15, Math.min(1.0, intensity));
+
+    const panner = this.ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = kind === 'sprint' ? 3.2 : 2.0;
+    panner.maxDistance = 48.0;
+    panner.positionX.value = worldX;
+    panner.positionY.value = 0.05;
+    panner.positionZ.value = worldZ;
+    panner.connect(this.masterGain);
+    panner.connect(this.reverbNode);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    const g = this.ctx.createGain();
+
+    let dur = 0.18;
+    if (kind === 'crawl') {
+      // Gritty wet concrete scrape / palm drag (Shots 03-04)
+      dur = 0.28;
+      filter.frequency.setValueAtTime(260, now);
+      filter.frequency.linearRampToValueAtTime(510, now + 0.12);
+      filter.frequency.exponentialRampToValueAtTime(220, now + dur);
+      filter.Q.value = 2.4;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.14 * clampedInt, now + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    } else if (kind === 'sprint') {
+      // Loud echoing frantic wet running slap reverberating down the 60m corridor (Shot 05)
+      dur = 0.16;
+      filter.frequency.setValueAtTime(1950, now);
+      filter.frequency.exponentialRampToValueAtTime(720, now + dur);
+      filter.Q.value = 1.4;
+      g.gain.setValueAtTime(0.32 * clampedInt, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      // Wet heel slap thump into cathedral reverb
+      const thump = this.ctx.createOscillator();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(145, now);
+      thump.frequency.exponentialRampToValueAtTime(52, now + 0.09);
+      const tg = this.ctx.createGain();
+      tg.gain.setValueAtTime(0.24 * clampedInt, now);
+      tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+      thump.connect(tg);
+      tg.connect(panner);
+      thump.start(now);
+      thump.stop(now + 0.12);
+    } else if (kind === 'wade') {
+      // Soft shallow-water slosh wading through Painting 2's mirror sea & crimson pool (Shots 10-12)
+      dur = 0.24;
+      filter.frequency.setValueAtTime(580, now);
+      filter.frequency.exponentialRampToValueAtTime(1420, now + 0.11);
+      filter.frequency.exponentialRampToValueAtTime(480, now + dur);
+      filter.Q.value = 2.8;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.13 * clampedInt, now + 0.045);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    } else {
+      // Soft eerie damp walk footstep (Shot 05 Gentle Walker)
+      dur = 0.14;
+      filter.frequency.setValueAtTime(520, now);
+      filter.frequency.exponentialRampToValueAtTime(340, now + dur);
+      filter.Q.value = 2.0;
+      g.gain.setValueAtTime(0.11 * clampedInt, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    }
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(panner);
+    src.onended = () => {
+      panner.disconnect();
+    };
+    src.start(now);
+    src.stop(now + dur + 0.03);
+  }
+
+  /**
+   * Crisp two-stage tearing fabric RIP-SNAP when the Black Patti physically unpins at t = 139.2s!
+   */
+  public triggerPattiRipSnap(headWorldPos: THREE.Vector3): void {
+    if (!this.ctx || !this.masterGain || !this.reverbNode || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    const panner = this.ctx.createPanner();
+    panner.panningModel = 'HRTF';
+    panner.distanceModel = 'inverse';
+    panner.refDistance = 1.8;
+    panner.maxDistance = 40.0;
+    panner.positionX.value = headWorldPos.x;
+    panner.positionY.value = headWorldPos.y;
+    panner.positionZ.value = headWorldPos.z;
+    panner.connect(this.masterGain);
+    panner.connect(this.reverbNode);
+
+    // Stage 1: woven cloth rip shear (0.00 -> 0.16s)
+    const ripSrc = this.ctx.createBufferSource();
+    ripSrc.buffer = this.noiseBuffer;
+    const ripBp = this.ctx.createBiquadFilter();
+    ripBp.type = 'bandpass';
+    ripBp.frequency.setValueAtTime(1450, now);
+    ripBp.frequency.exponentialRampToValueAtTime(3400, now + 0.14);
+    ripBp.Q.value = 3.2;
+    const ripGain = this.ctx.createGain();
+    ripGain.gain.setValueAtTime(0.001, now);
+    ripGain.gain.linearRampToValueAtTime(0.36, now + 0.03);
+    ripGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    ripSrc.connect(ripBp);
+    ripBp.connect(ripGain);
+    ripGain.connect(panner);
+    ripSrc.start(now);
+    ripSrc.stop(now + 0.20);
+
+    // Stage 2: taut cloth whip-snap crack (0.11 -> 0.28s)
+    const snapT = now + 0.11;
+    const snapSrc = this.ctx.createBufferSource();
+    snapSrc.buffer = this.noiseBuffer;
+    const snapHp = this.ctx.createBiquadFilter();
+    snapHp.type = 'highpass';
+    snapHp.frequency.value = 1850;
+    const snapGain = this.ctx.createGain();
+    snapGain.gain.setValueAtTime(0.46, snapT);
+    snapGain.gain.exponentialRampToValueAtTime(0.0001, snapT + 0.14);
+    snapSrc.connect(snapHp);
+    snapHp.connect(snapGain);
+    snapGain.connect(panner);
+    snapSrc.onended = () => {
+      panner.disconnect();
+    };
+    snapSrc.start(snapT);
+    snapSrc.stop(snapT + 0.17);
+
+    const punch = this.ctx.createOscillator();
+    punch.type = 'triangle';
+    punch.frequency.setValueAtTime(620, snapT);
+    punch.frequency.exponentialRampToValueAtTime(175, snapT + 0.08);
+    const pg = this.ctx.createGain();
+    pg.gain.setValueAtTime(0.28, snapT);
+    pg.gain.exponentialRampToValueAtTime(0.0001, snapT + 0.10);
+    punch.connect(pg);
+    pg.connect(panner);
+    punch.start(snapT);
+    punch.stop(snapT + 0.12);
+  }
+
   private triggerNailClink(pitchOffset: number): void {
     if (!this.ctx || !this.reverbNode) return;
     const now = this.ctx.currentTime;
@@ -486,7 +796,12 @@ export class SpatialFilmAudio {
     }
   }
 
-  public update(frame: FilmFrameState, camera: THREE.Camera, isPlaying: boolean): void {
+  public update(
+    frame: FilmFrameState,
+    camera: THREE.Camera,
+    isPlaying: boolean,
+    live?: AudioLiveTelemetry,
+  ): void {
     if (!this.initialized || !this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
 
@@ -517,6 +832,17 @@ export class SpatialFilmAudio {
       this.spherePanner.positionZ.setTargetAtTime(sz, now, 0.08);
     }
 
+    const headPos = live?.jlHeadPos ?? this._fallbackHeadPos.set(
+      frame.justiceLady.position.x,
+      frame.justiceLady.dead ? 0.22 : 1.45,
+      frame.justiceLady.position.z,
+    );
+    if (this.jlBreathPanner) {
+      this.jlBreathPanner.positionX.setTargetAtTime(headPos.x, now, 0.06);
+      this.jlBreathPanner.positionY.setTargetAtTime(headPos.y, now, 0.06);
+      this.jlBreathPanner.positionZ.setTargetAtTime(headPos.z, now, 0.06);
+    }
+
     const inVacuum = now < this.vacuumSilenceUntil;
     const silenceAct3 = frame.t >= 164.0 && frame.t < 177.2;
     this.tubeGain?.gain.setTargetAtTime(inVacuum ? 0 : frame.world.fluorescentK * 0.055, now, 0.04);
@@ -533,11 +859,62 @@ export class SpatialFilmAudio {
     this.subRoarGain?.gain.setTargetAtTime(frame.world.screamIntensity * 0.44, now, 0.05);
     this.tinnitusGain?.gain.setTargetAtTime(silenceAct3 ? 0.024 : 0.0, now, 0.18);
 
+    // Justice Lady 3D HRTF snoring-to-fear breathing channel
+    const dtStep =
+      this.lastT >= 0 && frame.t > this.lastT && frame.t - this.lastT < 0.5
+        ? frame.t - this.lastT
+        : 1 / 60;
+    const breathEnv = evaluateBreathAudioEnvelope(
+      frame.t,
+      frame.justiceLady.dead,
+      live?.hyperventilation ?? 0,
+    );
+    if (breathEnv.rateHz > 0 && !inVacuum && isForwardPlay) {
+      this.breathPhase = (this.breathPhase + dtStep * breathEnv.rateHz) % 1.0;
+      // Asymmetric inhale (0..0.44) vs slower exhale (0.44..1.0)
+      const isInhale = this.breathPhase < 0.44;
+      const cycleAmp = isInhale
+        ? Math.sin((this.breathPhase / 0.44) * Math.PI)
+        : 0.72 * Math.sin(((this.breathPhase - 0.44) / 0.56) * Math.PI);
+      this.breathCycleGain?.gain.setTargetAtTime(breathEnv.gain * cycleAmp, now, 0.03);
+      this.breathNasalFilter?.frequency.setTargetAtTime(
+        breathEnv.formantHz * (isInhale ? 1.12 : 0.88),
+        now,
+        0.04,
+      );
+      this.breathSnoreGain?.gain.setTargetAtTime(
+        isInhale ? breathEnv.snoreFlutter * 0.42 * cycleAmp : 0.0,
+        now,
+        0.03,
+      );
+      this.breathTremorGain?.gain.setTargetAtTime(
+        (live?.hyperventilation ?? 0) * 0.085 * cycleAmp,
+        now,
+        0.03,
+      );
+    } else {
+      this.breathCycleGain?.gain.setTargetAtTime(0.0, now, 0.04);
+      this.breathSnoreGain?.gain.setTargetAtTime(0.0, now, 0.04);
+      this.breathTremorGain?.gain.setTargetAtTime(0.0, now, 0.04);
+    }
+
+    // Live NeDO cloth wind-snap friction layer modulated by `clothVelocityEnergy`
+    const clothEnergy = live?.clothVelocityEnergy ?? 0;
+    if (this.clothFoleyGain && this.clothFilter) {
+      const clothTargetGain =
+        !isForwardPlay || inVacuum || silenceAct3 ? 0.0 : Math.min(0.18, clothEnergy * 0.16);
+      this.clothFoleyGain.gain.setTargetAtTime(clothTargetGain, now, 0.05);
+      this.clothFilter.frequency.setTargetAtTime(340 + clothEnergy * 840, now, 0.05);
+    }
+
     if (isForwardPlay && this.lastT >= 0 && frame.t > this.lastT && frame.t - this.lastT < 0.6) {
       for (const ev of HAMMER_STRIKES) {
         if (this.lastT < ev.time && frame.t >= ev.time) {
           this.triggerHammerStrike(ev.intensity, ev.sphereBurst);
         }
+      }
+      if (this.lastT < PATTI_UNPIN_TIME && frame.t >= PATTI_UNPIN_TIME) {
+        this.triggerPattiRipSnap(headPos);
       }
       if (!this.dreamWhisperTriggered && this.lastT < 21.2 && frame.t >= 21.2) {
         this.dreamWhisperTriggered = true;
@@ -550,6 +927,22 @@ export class SpatialFilmAudio {
           this.triggerNailClink((curTick % 7) / 7);
         }
       }
+
+      // 3D positional wet cultist footsteps & crawling scrapes driven by live bone floor contacts!
+      if (!inVacuum && live && live.floorContacts.length > 0) {
+        for (let i = 0; i < live.floorContacts.length; i++) {
+          const contact = live.floorContacts[i];
+          const kind = contact.contactKind;
+          if (!kind || kind === 'nail') continue;
+          const actorKey = contact.actorId ?? kind;
+          const cooldown = FOOTSTEP_COOLDOWN_S[kind];
+          const nextAllowed = this.actorStepCooldowns.get(actorKey) ?? -1;
+          if (now >= nextAllowed) {
+            this.actorStepCooldowns.set(actorKey, now + cooldown);
+            this.triggerFloorFootstep(contact.worldX, contact.worldZ, kind, contact.strength * 2.4);
+          }
+        }
+      }
     }
     if (frame.t < 20.0) {
       this.dreamWhisperTriggered = false;
@@ -559,6 +952,7 @@ export class SpatialFilmAudio {
   }
 
   public dispose(): void {
+    this.actorStepCooldowns.clear();
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

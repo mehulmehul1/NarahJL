@@ -32,6 +32,8 @@ export const FLUID_WORLD_WIDTH = FLUID_WORLD_X_MAX - FLUID_WORLD_X_MIN; // 36m
 export const FLUID_WORLD_DEPTH = FLUID_WORLD_Z_MAX - FLUID_WORLD_Z_MIN; // 48m
 export const MAX_FLUID_IMPULSES = 16;
 
+export type FloorContactKind = 'crawl' | 'walk' | 'sprint' | 'wade' | 'nail';
+
 export interface FluidImpulse {
   worldX: number;
   worldZ: number;
@@ -41,6 +43,10 @@ export interface FluidImpulse {
   radius: number;
   /** Optional crimson blood swirl boost (0..1). */
   bloodSwirl?: number;
+  /** Optional actor identifier for per-actor spatial footstep audio cooldowns. */
+  actorId?: string;
+  /** Optional contact type driving 3D positional crawling, running, or wading foley. */
+  contactKind?: FloorContactKind;
 }
 
 export interface HandwiredStencilSpec {

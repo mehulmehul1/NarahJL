@@ -27,7 +27,9 @@ import {
   dot,
   cross,
   normalize,
+  min,
   max,
+  step,
   fract,
   floor,
   tanh,
@@ -210,19 +212,20 @@ export function createPixelNetUnseenSphereMaterial(
 }
 
 /**
- * 2. 100% ZERO-PNG LIVE 3D VOLUMETRIC RAYMARCHED NEURAL ECLIPSE ORB (Shots 07-12):
+ * 2. 100% ZERO-PNG TRUE 16-STEP 3D VOLUMETRIC RAYMARCHED NEURAL ECLIPSE ORB (Shots 07-12):
  *    - Mounted on a real 3D volumetric bounding sphere (`SphereGeometry(3.0, 64, 48)`, `BackSide`) —
- *      ZERO PNGs, ZERO flat billboard planes! Orbits naturally in 3D during `[E] Step Inside` AND
- *      reflects cleanly inside `reflector()` mirror water!
- *    - Traces the exact active camera ray against the 3D sphere centered at `u.uOrbPos`, computing:
- *        * Pure obsidian pitch-black 3D occulting planetary sphere (`rCore = 0.395`)
- *        * 3D spherical lower oxidized moss-green risograph-stippled crescent (`#4e7c1f -> #8cae48`)
- *        * 3-tap volumetric raymarched `Pixel-Net` corona plasma + striated radial god-rays
- *        * Live audio-coupled breath, hammer shockwave rings, Shot 09 38Hz fracture, and Shot 10
- *          `uVacuumSilence` dead-still freeze!
+ *      ZERO PNGs, ZERO 2D camera-projected disks or polar sine stripes!
+ *    - Computes exact ray-sphere `[tNear, tFar]` and solid core `tCore` intersections in true
+ *      3D planet-local space (`rCore = 0.395`, `rOuter = 1.0`).
+ *    - Marches 16 volumetric steps (8 on software GL) through a true 3D `Pixel-Net` swirling
+ *      plasma density MLP with inward self-shadowing taps toward `(0, -0.36, 0)` + core occlusion
+ *      casting real 3D volumetric god-rays that rotate & parallax cleanly in `[E] Step Inside`!
+ *    - Composites a pitch-black 3D obsidian planetary core with lower oxidized moss-green
+ *      spherical atmospheric scattering & planet-locked 3D risograph print stipple!
  */
 export function createLiveNeuralEclipseOrbMaterial(
   u: FilmUniforms,
+  isSoftwareGl = false,
 ): THREE.MeshBasicNodeMaterial {
   const mat = new THREE.MeshBasicNodeMaterial({
     transparent: true,
@@ -230,169 +233,181 @@ export function createLiveNeuralEclipseOrbMaterial(
     side: THREE.BackSide,
   });
 
+  const stepCount = isSoftwareGl ? 8 : 16;
+
   const orbFn = Fn(() => {
     const centerW = u.uOrbPos;
     const fragRel = positionWorld.sub(centerW);
     const sphereRadiusW = max(length(fragRel), 0.001);
 
-    // Exact ray from active camera (main OR reflector virtual camera!) through the 3D bounding sphere
-    const ro = cameraPosition.sub(centerW);
+    // Exact ray from active camera (main OR reflector virtual camera!) in normalized planet-local space
+    const roN = cameraPosition.sub(centerW).div(sphereRadiusW);
     const rd = normalize(positionWorld.sub(cameraPosition));
-    const tClosest = max(float(0.0), dot(ro.negate(), rd));
-    const closestVec = ro.add(rd.mul(tClosest));
 
-    // Normalized 3D impact point in planet-radius units (r = 0 center, r = 0.395 limb, r = 1.0 outer corona)
-    const p3Mid = closestVec.div(sphereRadiusW);
-    const r = length(p3Mid);
+    const rCore = float(0.395);
+    const b = dot(roN, rd);
+    const ro2 = dot(roN, roN);
 
-    // Perspective-aligned orthonormal basis perpendicular to ray for radial corona rays & lower crescent
-    const worldUp = vec3(0.0, 1.0, 0.0);
-    const rightAxis = normalize(cross(worldUp, rd).add(vec3(0.0001, 0.0, 0.0)));
-    const upAxis = normalize(cross(rd, rightAxis));
-    const p2 = vec2(dot(p3Mid, rightAxis), dot(p3Mid, upAxis));
-    const ang = atan(p2.y, p2.x);
+    // Outer volumetric corona bounding sphere intersection (R = 1.0)
+    const discOuter = max(b.mul(b).sub(ro2.sub(1.0)), 0.0);
+    const sqrtOuter = sqrt(discOuter);
+    const tNear = max(float(0.0), b.negate().sub(sqrtOuter));
+    const tFar = max(tNear, b.negate().add(sqrtOuter));
 
-    // Freeze corona turbulence dead-still on Final Nail vacuum silence (`t = 153.2s`)
+    // Inner solid obsidian planetary core intersection (R = rCore)
+    const discCoreRaw = b.mul(b).sub(ro2.sub(rCore.mul(rCore)));
+    const sqrtCore = sqrt(max(discCoreRaw, 0.0));
+    const tCoreFront = b.negate().sub(sqrtCore);
+    const tCoreBack = b.negate().add(sqrtCore);
+    const hitCore = step(0.0, discCoreRaw).mul(step(0.0, tCoreBack));
+    const tCore = max(tNear, tCoreFront);
+
+    // March through the 3D corona up to solid planet hit (or full chord behind planet if ray misses core)
+    const tEnd = mix(tFar, min(tFar, tCore), hitCore);
+    const marchLen = max(tEnd.sub(tNear), 0.001);
+    const dt = marchLen.div(float(stepCount));
+
+    // Freeze volumetric plasma turbulence dead-still on Final Nail vacuum silence (`t = 153.2s`)
     const motionGate = float(1.0).sub(u.uVacuumSilence);
     const livePhase = u.uTime.mul(motionGate);
+    const audioAmp = float(0.66).add(u.uSphereAudioEnergy.mul(0.68)).add(u.uStrikeImpulse.mul(0.58));
+    const shockR = float(0.50).add(u.uStrikeImpulse.mul(0.24));
 
-    // 3D volumetric ray samples (front, mid, back through the corona shell!)
-    const chordHalf = sqrt(max(float(1.0).sub(r.mul(r)), 0.001));
-    const p3Front = p3Mid.sub(rd.mul(chordHalf.mul(0.42)));
-    const p3Back = p3Mid.add(rd.mul(chordHalf.mul(0.42)));
+    // Light emission focus nestled in the lower atmospheric corona crescent (0, -0.36, 0)
+    const lightFocus = vec3(0.0, -0.36, 0.0);
 
-    // Stage 1: 3D `Pixel-Net` volumetric plasma & atmospheric scattering MLP (front + mid + back integration)
-    const audioAmp = float(0.68).add(u.uSphereAudioEnergy.mul(0.65)).add(u.uStrikeImpulse.mul(0.55));
-    const xMid = vec4(
-      p3Mid.x.mul(2.1).add(sin(livePhase.mul(0.18)).mul(0.18)),
-      p3Mid.y.mul(2.1).sub(cos(livePhase.mul(0.14)).mul(0.15)),
-      p3Mid.z.mul(2.1).add(r.mul(1.2)),
-      sin(ang.mul(3.0).add(livePhase.mul(0.34))).mul(audioAmp),
-    );
-    const hMid = tanh(evalLinear4(xMid, ECLIPSE_ORB_L1.W, ECLIPSE_ORB_L1.b));
-    const netMid = tanh(evalLinear4(hMid.add(xMid.mul(0.24)), ECLIPSE_ORB_L2.W, ECLIPSE_ORB_L2.b));
+    // Subtle deterministic per-ray jitter breaks any step banding into fine risograph stipple
+    const rayHash = fract(sin(dot(rd.xy.add(rd.z.mul(0.73)).mul(311.7), vec2(12.9898, 78.233))).mul(43758.5453));
 
-    // Volumetric front/back filament MLP evaluating real 3D solar prominences around the spherical shell
-    const xShell = vec4(
-      p3Front.x.mul(3.4).add(netMid.x.mul(0.55)),
-      p3Front.y.mul(3.4).add(netMid.y.mul(0.55)),
-      p3Back.z.mul(3.4).sub(livePhase.mul(0.26)),
-      cos(p3Back.x.mul(2.8).sub(p3Front.y.mul(2.4)).add(livePhase.mul(0.22))),
-    );
-    const promOut = tanh(evalLinear4(xShell, ECLIPSE_PROMINENCE_L1.W, ECLIPSE_PROMINENCE_L1.b));
+    const accum = vec3(0.0, 0.0, 0.0).toVar();
+    const trans = float(1.0).toVar();
 
-    // Shot 09 38Hz scream micro-fracture radial distortion
-    const screamWarp = netMid.xy.mul(0.032).mul(u.uScreamIntensity).mul(motionGate).mul(u.uNeuralMix);
-    const p2Warped = p2.add(screamWarp);
-    const rW = length(p2Warped);
-    const angW = atan(p2Warped.y, p2Warped.x);
+    for (let s = 0; s < stepCount; s++) {
+      const fracStep = float(s).add(rayHash.mul(0.72).add(0.14)).div(float(stepCount));
+      const t = tNear.add(marchLen.mul(fracStep));
+      const p3Raw = roN.add(rd.mul(t));
 
-    // Dual-layer risograph stipple dither locked to 3D planet-ray coordinates (authentic Painting 2 tactile print grain!)
-    const stippleCoord = p2Warped.mul(0.5).add(0.5);
-    const stippleFine = fract(sin(dot(stippleCoord.mul(540.0), vec2(12.9898, 78.233))).mul(43758.5453));
-    const stippleCoarse = fract(sin(dot(floor(stippleCoord.mul(215.0)), vec2(39.346, 11.135))).mul(24634.6345));
-    const risoGrain = clamp(
-      stippleFine.mul(0.54).add(stippleCoarse.mul(0.46)).add(netMid.z.mul(0.18).mul(u.uNeuralMix)),
-      0.0,
-      1.0,
-    );
+      // Shot 09 38Hz scream micro-fracture 3D warp
+      const screamJolt = vec3(
+        sin(p3Raw.y.mul(9.0).add(livePhase.mul(38.0))),
+        cos(p3Raw.z.mul(9.0).sub(livePhase.mul(31.0))),
+        sin(p3Raw.x.mul(9.0).add(livePhase.mul(27.0))),
+      ).mul(0.026).mul(u.uScreamIntensity).mul(motionGate).mul(u.uNeuralMix);
+      const p3 = p3Raw.add(screamJolt);
 
-    // Organic non-uniform hand-painted corona filaments sculpted by the 3D volumetric prominence MLP
-    const neuralRayMod = mix(
-      float(0.84),
-      netMid.y.mul(0.36).add(promOut.x.mul(0.34)).add(0.76),
-      u.uNeuralMix,
-    );
-    const organicAng = angW.add(netMid.w.mul(0.18)).add(promOut.y.mul(0.14));
-    const rays1 = sin(organicAng.mul(13.0).add(livePhase.mul(0.08))).mul(0.5).add(0.5);
-    const rays2 = cos(organicAng.mul(27.0).sub(livePhase.mul(0.11)).add(netMid.x.mul(0.9))).mul(0.5).add(0.5);
-    const rays3 = sin(organicAng.mul(41.0).add(promOut.z.mul(1.2))).mul(0.5).add(0.5);
-    const rayField = rays1.mul(0.38).add(rays2.mul(0.36)).add(rays3.mul(0.26));
-    const rays = mix(float(0.24), pow(rayField, 1.35), 0.72).mul(neuralRayMod);
-    const rayBand = smoothstep(0.35, 0.43, rW).mul(float(1.0).sub(smoothstep(0.45, 0.96, rW)));
+      const r3 = length(p3);
+      const dir3 = p3.div(max(r3, 0.001));
 
-    // Volumetric shockwave ring expanding through corona on hammer strikes
-    const strikeRing = exp(abs(rW.sub(0.52).sub(u.uStrikeImpulse.mul(0.18))).mul(-16.0))
-      .mul(u.uStrikeImpulse)
-      .mul(0.65)
-      .mul(u.uNeuralMix);
+      // Radial corona shell envelope (peaks near rCore = 0.395, sweeps far outward as sculpted 3D god-rays!)
+      const shellDist = max(r3.sub(rCore), 0.0);
+      const shellEnv = exp(shellDist.mul(-2.15)).mul(float(1.0).sub(smoothstep(0.84, 0.998, r3)));
+      const lowerBias = smoothstep(0.75, -0.65, dir3.y).mul(0.52).add(0.48);
 
-    // Exact 3D occulting planetary sphere (`rCore = 0.395`) + 3D spherical lower oxidized moss-green crescent
-    const rCore = float(0.395);
-    const innerDisk = float(1.0).sub(smoothstep(rCore.sub(0.008), rCore.add(0.008), rW));
+      // True 3D spherical filament coordinates (stretch radially so gas streams outward in 3D!)
+      const radialCoord = dir3.mul(2.85).add(p3.mul(0.42));
+      const xVol = vec4(
+        radialCoord.x.add(sin(livePhase.mul(0.16).add(dir3.z.mul(1.8))).mul(0.24)),
+        radialCoord.y.sub(cos(livePhase.mul(0.13).add(dir3.x.mul(1.8))).mul(0.22)),
+        radialCoord.z.add(sin(r3.mul(3.4).sub(livePhase.mul(0.28))).mul(0.26)),
+        cos(dir3.x.mul(3.2).sub(dir3.y.mul(2.7)).add(livePhase.mul(0.24))).mul(audioAmp),
+      );
+      const hVol = tanh(evalLinear4(xVol, ECLIPSE_ORB_L1.W, ECLIPSE_ORB_L1.b));
+      const netVol = tanh(evalLinear4(hVol.add(xVol.mul(0.22)), ECLIPSE_ORB_L2.W, ECLIPSE_ORB_L2.b));
 
-    // Analytical 3D sphere normal on the occulting planet for true volumetric crescent depth when orbiting!
-    const coreZ = sqrt(max(rCore.mul(rCore).sub(rW.mul(rW)), 0.0));
-    const coreNormal = normalize(
-      rightAxis.mul(p2Warped.x).add(upAxis.mul(p2Warped.y)).sub(rd.mul(coreZ)),
-    );
-    const lowerHemisphere = smoothstep(0.08, -0.36, p2Warped.y);
-    const offsetCenter = length(p2Warped.sub(vec2(0.0, 0.145)));
-    const crescentGeo = smoothstep(0.265, 0.435, offsetCenter).mul(innerDisk).mul(lowerHemisphere);
-    const volumetricRimCurve = pow(float(1.0).sub(clamp(abs(dot(coreNormal, rd)), 0.0, 1.0)), 1.4);
-    const neuralCaustic = netMid.x.mul(0.5).add(0.5);
-    const crescentDithered = smoothstep(
-      0.12,
-      0.86,
-      crescentGeo
-        .mul(mix(float(0.86), float(1.14), volumetricRimCurve))
-        .add(risoGrain.sub(0.5).mul(0.32))
-        .add(neuralCaustic.sub(0.5).mul(0.14).mul(u.uNeuralMix)),
-    ).mul(crescentGeo.mul(1.32));
+      // 3D prominence filament layer creating sculpted radial corona streamers in 3D space!
+      // Higher angular frequency on dir3 produces unmistakable sweeping Painting 2 crepuscular rays in 3D!
+      const xProm = vec4(
+        dir3.x.mul(7.2).add(netVol.x.mul(0.48)),
+        dir3.y.mul(7.2).add(netVol.y.mul(0.48)),
+        dir3.z.mul(7.2).add(netVol.z.mul(0.42)),
+        r3.mul(1.6).sub(livePhase.mul(0.18)),
+      );
+      const prom = tanh(evalLinear4(xProm, ECLIPSE_PROMINENCE_L1.W, ECLIPSE_PROMINENCE_L1.b));
+      const rayShafts = pow(
+        smoothstep(-0.28, 0.72, prom.x.mul(0.58).add(prom.y.mul(0.42)).add(netVol.z.mul(0.25))),
+        1.45,
+      );
 
-    // Outer volumetric atmosphere + prominence wisps hugging the limb
-    const lowerWeight = smoothstep(0.48, -0.46, p2Warped.y).mul(0.76).add(0.24);
-    const rimHalo = exp(abs(rW.sub(rCore)).mul(-14.5)).mul(lowerWeight);
-    const prominenceWisps = exp(max(rW.sub(rCore), 0.0).mul(-6.2))
-      .mul(smoothstep(-0.15, 0.85, promOut.z.add(promOut.w.mul(0.4))))
-      .mul(0.55)
-      .mul(u.uNeuralMix);
-    const outerAtmo = exp(max(rW.sub(0.39), 0.0).mul(-4.4))
-      .mul(0.46)
-      .mul(risoGrain.mul(0.48).add(0.62))
-      .mul(float(1.0).sub(smoothstep(0.76, 1.0, rW)));
+      const neuralGas = clamp(
+        netVol.x.mul(0.22).add(rayShafts.mul(1.22)).add(0.16),
+        0.03,
+        1.68,
+      );
+      const classicGas = float(0.62);
+      const gasVal = mix(classicGas, neuralGas, u.uNeuralMix);
 
+      // Inward self-shadowing tap toward lower bright focus (0, -0.36, 0) -> real 3D volumetric god-rays!
+      const pShad = mix(p3, lightFocus, 0.36);
+      const rShad = length(pShad);
+      const dirShad = pShad.div(max(rShad, 0.001));
+      const xShad = vec4(
+        dirShad.x.mul(6.8).add(netVol.y.mul(0.38)),
+        dirShad.y.mul(6.8).add(netVol.z.mul(0.38)),
+        dirShad.z.mul(6.8).add(netVol.x.mul(0.38)),
+        rShad.mul(1.5).sub(livePhase.mul(0.16)),
+      );
+      const shadOut = tanh(evalLinear4(xShad, ECLIPSE_PROMINENCE_L1.W, ECLIPSE_PROMINENCE_L1.b));
+      const shadowClump = smoothstep(-0.30, 0.68, shadOut.x.mul(0.65).add(shadOut.z.mul(0.35)));
+
+      // Geometric planetary core umbra: gas behind the planet relative to lightFocus dims into 3D crepuscular rays
+      const toLight = normalize(lightFocus.sub(p3));
+      const coreProj = dot(p3.negate(), toLight);
+      const closestToCore = length(p3.add(toLight.mul(max(coreProj, 0.0))));
+      const coreUmbra = smoothstep(rCore.mul(0.84), rCore.mul(1.16), closestToCore);
+      const rayLight = mix(float(0.14), float(1.72), float(1.0).sub(shadowClump.mul(0.78))).mul(
+        mix(float(0.30), float(1.0), coreUmbra),
+      );
+
+      // Hammer strike expanding 3D spherical shockwave shell
+      const strikeShell = exp(abs(r3.sub(shockR)).mul(-15.0)).mul(u.uStrikeImpulse).mul(1.15).mul(u.uNeuralMix);
+
+      // Beer-Lambert volumetric density & emission (authentic Painting 2 moss-green + pale chartreuse rays)
+      const density = shellEnv.mul(gasVal).mul(lowerBias).mul(2.15).add(strikeShell.mul(0.75));
+      const stepAlpha = float(1.0).sub(exp(density.mul(dt).mul(-1.75)));
+
+      const mossDeep = vec3(0.14, 0.28, 0.07);
+      const mossRay = vec3(0.58, 0.72, 0.36);
+      const paleHorizon = vec3(0.86, 0.92, 0.70);
+      const nearLimb = exp(shellDist.mul(-5.8)).mul(lowerBias);
+      const scatterCol = mix(mossDeep, mossRay, clamp(rayLight.mul(0.58), 0.0, 1.0))
+        .add(paleHorizon.mul(nearLimb).mul(rayLight).mul(0.52))
+        .add(vec3(0.54, 0.72, 0.30).mul(strikeShell))
+        .mul(rayLight.mul(0.82).add(0.24));
+
+      accum.addAssign(scatterCol.mul(stepAlpha).mul(trans));
+      trans.mulAssign(float(1.0).sub(stepAlpha));
+    }
+
+    // Solid 3D Obsidian Planetary Core + 3D Spherical Lower Moss-Green Rim + Planet-Locked 3D Risograph Stipple!
+    const pCore = roN.add(rd.mul(tCore));
+    const nCore = normalize(pCore);
+    const coreRim = pow(float(1.0).sub(clamp(abs(dot(nCore, rd)), 0.0, 1.0)), 1.55);
+
+    // 3D planet-locked print grain stipple (zero screen-space swimming during Step Inside orbit!)
+    const stippleA = fract(sin(dot(nCore.xy.add(nCore.z.mul(1.37)).mul(480.0), vec2(12.9898, 78.233))).mul(43758.5453));
+    const stippleB = fract(sin(dot(floor(nCore.xz.add(nCore.y.mul(0.83)).mul(190.0)), vec2(39.346, 11.135))).mul(24634.6345));
+    const risoGrain = clamp(stippleA.mul(0.55).add(stippleB.mul(0.45)), 0.0, 1.0);
+
+    // Lower hemisphere oxidized moss crescent wrapped natively in 3D around the southern limb
+    const southCrescent = smoothstep(0.10, -0.62, nCore.y).mul(smoothstep(0.12, 0.88, coreRim.add(0.18)));
+    const crescentDithered = smoothstep(0.16, 0.86, southCrescent.add(risoGrain.sub(0.5).mul(0.30))).mul(southCrescent.mul(1.35));
+    const coreMoss = mix(vec3(0.19, 0.37, 0.095), vec3(0.46, 0.65, 0.25), crescentDithered)
+      .mul(risoGrain.mul(0.48).add(0.64));
+    const obsidianCore = vec3(0.0012, 0.0024, 0.0012);
+    const coreRgb = mix(obsidianCore, coreMoss, clamp(crescentDithered.mul(0.95), 0.0, 0.96));
+
+    // Apply subtle 3D risograph print texture to volumetric corona + audio breath + 38Hz scream pulse
     const audioPulse = float(1.0).add(u.uSphereAudioEnergy.mul(0.18).mul(motionGate).mul(u.uNeuralMix));
-    const breath = sin(livePhase.mul(0.82)).mul(0.06).mul(u.uNeuralMix).add(0.98).mul(audioPulse);
-    const screamFlicker = sin(livePhase.mul(38.0)).mul(0.26).mul(u.uScreamIntensity).mul(motionGate).add(1.0);
+    const breath = sin(livePhase.mul(0.82)).mul(0.055).mul(u.uNeuralMix).add(0.98).mul(audioPulse);
+    const screamFlicker = sin(livePhase.mul(38.0)).mul(0.24).mul(u.uScreamIntensity).mul(motionGate).add(1.0);
+    const coronaLit = accum.mul(risoGrain.mul(0.26).add(0.86)).mul(breath).mul(screamFlicker);
 
-    // Authentic Painting 2 oxidized moss-green + dusty chartreuse palette (never neon, never clips white!)
-    const mossDeep = vec3(0.21, 0.40, 0.10).mul(risoGrain.mul(0.60).add(0.56));
-    const mossHighlight = vec3(0.42, 0.60, 0.22).mul(risoGrain.mul(0.45).add(0.66));
-    const crescentCol = mix(mossDeep, mossHighlight, smoothstep(0.25, 0.85, crescentDithered));
-    const paleRayColor = vec3(0.70, 0.78, 0.58).mul(risoGrain.mul(0.34).add(0.74));
-    const dustyHorizonGlow = vec3(0.84, 0.88, 0.72)
-      .mul(exp(abs(p2Warped.y.add(0.42)).mul(-6.8)))
-      .mul(rayBand);
+    // Composite front volumetric corona over opaque 3D obsidian planetary core
+    const finalRgb = coronaLit.add(coreRgb.mul(trans).mul(hitCore));
+    const outerFade = float(1.0).sub(smoothstep(0.92, 0.999, length(roN.add(rd.mul(max(float(0.0), b.negate()))))));
+    const volAlpha = float(1.0).sub(trans.mul(float(1.0).sub(hitCore)));
+    const alpha = clamp(max(hitCore, volAlpha.mul(outerFade)), 0.0, 1.0).mul(smoothstep(0.0, 0.25, u.uOrbGlow));
 
-    const coronaRgb = crescentCol
-      .mul(crescentDithered.mul(0.96).add(rimHalo.mul(0.76)).add(outerAtmo.mul(0.84)).add(prominenceWisps))
-      .add(paleRayColor.mul(rays).mul(rayBand).mul(0.66))
-      .add(dustyHorizonGlow.mul(0.42))
-      .add(vec3(0.52, 0.68, 0.30).mul(strikeRing))
-      .mul(breath)
-      .mul(screamFlicker);
-
-    // Guarantee upper & center occulting planetary sphere stays PURE OBSIDIAN PITCH-BLACK (Painting 2)
-    const coreDarkMask = innerDisk.mul(
-      float(1.0).sub(clamp(crescentDithered.mul(1.18).add(rimHalo.mul(0.72)), 0.0, 1.0)),
-    );
-    const finalRgb = mix(coronaRgb, vec3(0.0012, 0.0024, 0.0012), coreDarkMask);
-
-    // Clean radial falloff to zero before the bounding sphere edge (zero hard polygon silhouette!)
-    const sphereEdgeFade = float(1.0).sub(smoothstep(0.84, 0.995, r));
-    const volumetricAlpha = max(
-      innerDisk,
-      rayBand
-        .mul(rays)
-        .mul(0.76)
-        .add(rimHalo.mul(0.90))
-        .add(outerAtmo.mul(0.80))
-        .add(prominenceWisps.mul(0.72))
-        .add(strikeRing),
-    ).mul(sphereEdgeFade);
-
-    const alpha = clamp(volumetricAlpha, 0.0, 1.0).mul(smoothstep(0.0, 0.25, u.uOrbGlow));
     return vec4(finalRgb, alpha);
   });
 

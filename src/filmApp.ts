@@ -13,6 +13,7 @@ import {
 import { TOTAL_NEURAL_MATERIAL_PARAMS } from './neural/neuralMaterials';
 import { PIXEL_NET_OPTICS_PARAM_COUNT } from './neural/pixelNetOptics';
 import { createRadianceCascades3D } from './neural/radianceCascades3D';
+import { createNedoClothSystem } from './neural/nedoCloth';
 
 export interface NeuralHudDiagnostics {
   surfacePngs: number;
@@ -25,7 +26,6 @@ export interface NeuralHudDiagnostics {
   opticsParams: number;
   activeImpulses: number;
   eclipseMorphPct: number;
-  whiteMorphPct: number;
 }
 
 export interface FilmHudSnapshot {
@@ -44,7 +44,6 @@ export interface FilmHudSnapshot {
   captionOpacity: number;
   stepInside: boolean;
   freeFly: boolean;
-  whiteLiminal: boolean;
   surveillance: boolean;
   neuralPbrEnabled: boolean;
   debugMode: 0 | 1 | 2;
@@ -65,7 +64,6 @@ export interface FilmController {
   enterStepInside: () => void;
   returnToFilm: () => void;
   toggleFreeFly: () => void;
-  toggleWhiteLiminal: () => void;
   toggleSurveillance: () => void;
   toggleNeuralPbr: () => void;
   cycleDebugMode: () => void;
@@ -106,7 +104,6 @@ export async function mountJusticeLadyFilm(
     speed: 1 as 0.25 | 0.5 | 1,
     stepInside: false,
     freeFly: false,
-    whiteLiminal: false,
     surveillance: false,
     neuralPbrEnabled: true,
     neuralMix: 1.0,
@@ -142,7 +139,6 @@ export async function mountJusticeLadyFilm(
       captionOpacity: frame?.captionOpacity ?? 0,
       stepInside: state.stepInside,
       freeFly: state.freeFly,
-      whiteLiminal: state.whiteLiminal,
       surveillance: state.surveillance,
       neuralPbrEnabled: state.neuralPbrEnabled,
       debugMode: state.debugMode,
@@ -162,7 +158,6 @@ export async function mountJusticeLadyFilm(
         opticsParams: PIXEL_NET_OPTICS_PARAM_COUNT,
         activeImpulses: fluidDiag?.activeImpulses ?? 0,
         eclipseMorphPct: Math.round((frame?.world.eclipseMix ?? 0) * 100),
-        whiteMorphPct: state.whiteLiminal ? 100 : 0,
       },
     });
   };
@@ -252,6 +247,20 @@ export async function mountJusticeLadyFilm(
     isSoftwareGl,
   );
   const characters = createFilmCharacters(scene, assets, uniforms, rc3d, isSoftwareGl);
+  const nedoCloth = await createNedoClothSystem(
+    scene,
+    renderer,
+    characters.clothMaterials,
+    isSoftwareGl,
+  );
+  if (state.disposed) {
+    nedoCloth.dispose();
+    neuralFluid.dispose();
+    rc3d.dispose();
+    world.dispose();
+    renderer.dispose();
+    return createNoopController();
+  }
   const audio = new SpatialFilmAudio();
   const sequencer: FilmSequencer = createFilmSequencer(
     uniforms,
@@ -260,6 +269,7 @@ export async function mountJusticeLadyFilm(
     neuralFluid,
     rc3d,
     audio,
+    nedoCloth,
   );
   const forcePost = new URLSearchParams(window.location.search).get('forcePost') === '1';
   const renderPipeline = createCinemaPostPipeline(
@@ -427,10 +437,10 @@ export async function mountJusticeLadyFilm(
     }
   };
 
-  // Evaluate initial frame & mark loaded
+  // Evaluate initial frame, warm up WebGPU cloth vertex GPUBuffers, & mark loaded
   state.loaded = true;
+  nedoCloth.warmupBuffers(() => safeRender());
   const firstFrame = sequencer.evaluateFilmAt(state.time, camera, {
-    whiteLiminal: state.whiteLiminal,
     surveillance: state.surveillance,
     stepInside: state.stepInside,
     neuralMix: state.neuralMix,
@@ -478,7 +488,6 @@ export async function mountJusticeLadyFilm(
         state.time,
         camera,
         {
-          whiteLiminal: state.whiteLiminal,
           surveillance: state.surveillance,
           stepInside: state.stepInside,
           neuralMix: state.neuralMix,
@@ -490,7 +499,7 @@ export async function mountJusticeLadyFilm(
       lastEclipseMix = frame.world.eclipseMix;
 
       safeRender();
-      audio.update(frame, camera, state.playing);
+      audio.update(frame, camera, state.playing, sequencer.getLatestAudioContext());
 
       // Throttle React HUD updates to <= 10Hz
       if (now - lastHudEmit > 100) {
@@ -529,7 +538,6 @@ export async function mountJusticeLadyFilm(
       if (!stream || typeof MediaRecorder === 'undefined') {
         // Fallback: export current crisp frame as PNG download
         const frame = sequencer.evaluateFilmAt(state.time, camera, {
-          whiteLiminal: state.whiteLiminal,
           surveillance: state.surveillance,
           stepInside: state.stepInside,
           neuralMix: state.neuralMix,
@@ -580,7 +588,6 @@ export async function mountJusticeLadyFilm(
           sampleT,
           camera,
           {
-            whiteLiminal: state.whiteLiminal,
             surveillance: state.surveillance,
             stepInside: false,
             neuralMix: state.neuralPbrEnabled ? 1.0 : 0.0,
@@ -629,7 +636,6 @@ export async function mountJusticeLadyFilm(
     seek: (t: number) => {
       state.time = Math.max(0, Math.min(FILM_DURATION, t));
       const frame = sequencer.evaluateFilmAt(state.time, camera, {
-        whiteLiminal: state.whiteLiminal,
         surveillance: state.surveillance,
         stepInside: state.stepInside,
         neuralMix: state.neuralMix,
@@ -674,22 +680,9 @@ export async function mountJusticeLadyFilm(
       state.freeFly = !state.freeFly;
       emitHud();
     },
-    toggleWhiteLiminal: () => {
-      state.whiteLiminal = !state.whiteLiminal;
-      const frame = sequencer.evaluateFilmAt(state.time, camera, {
-        whiteLiminal: state.whiteLiminal,
-        surveillance: state.surveillance,
-        stepInside: state.stepInside,
-        neuralMix: state.neuralMix,
-        debugMode: state.debugMode,
-      });
-      safeRender();
-      emitHud(frame);
-    },
     toggleSurveillance: () => {
       state.surveillance = !state.surveillance;
       const frame = sequencer.evaluateFilmAt(state.time, camera, {
-        whiteLiminal: state.whiteLiminal,
         surveillance: state.surveillance,
         stepInside: state.stepInside,
         neuralMix: state.neuralMix,
@@ -704,7 +697,6 @@ export async function mountJusticeLadyFilm(
       if (!state.playing) {
         state.neuralMix = state.neuralPbrEnabled ? 1.0 : 0.0;
         const frame = sequencer.evaluateFilmAt(state.time, camera, {
-          whiteLiminal: state.whiteLiminal,
           surveillance: state.surveillance,
           stepInside: state.stepInside,
           neuralMix: state.neuralMix,
@@ -719,7 +711,6 @@ export async function mountJusticeLadyFilm(
     cycleDebugMode: () => {
       state.debugMode = ((state.debugMode + 1) % 3) as 0 | 1 | 2;
       const frame = sequencer.evaluateFilmAt(state.time, camera, {
-        whiteLiminal: state.whiteLiminal,
         surveillance: state.surveillance,
         stepInside: state.stepInside,
         neuralMix: state.neuralMix,
@@ -751,6 +742,7 @@ export async function mountJusticeLadyFilm(
       window.removeEventListener('mousemove', onMouseMove);
       renderer.domElement.removeEventListener('click', onCanvasClick);
       audio.dispose();
+      nedoCloth.dispose();
       neuralFluid.dispose();
       rc3d.dispose();
       world.dispose();
@@ -772,7 +764,6 @@ function createNoopController(): FilmController {
     enterStepInside: () => {},
     returnToFilm: () => {},
     toggleFreeFly: () => {},
-    toggleWhiteLiminal: () => {},
     toggleSurveillance: () => {},
     toggleNeuralPbr: () => {},
     cycleDebugMode: () => {},

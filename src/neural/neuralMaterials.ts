@@ -51,20 +51,15 @@ import {
   decodeNtcPbr,
   decodeTriplanarNtcPbr,
   NTC_ECLIPSE_VOID_WEIGHTS,
-  NTC_WHITE_LIMINAL_WEIGHTS,
   type NtcLoadedMaterial,
 } from './ntcDecoder';
-import {
-  createJusticeLadyFacialPositionNode,
-  type FaceAnchorBounds,
-} from './facialRig';
 import type { RadianceCascades3D } from './radianceCascades3D';
 import type { SlicedPbrSet } from '../assets';
 import type { FilmUniforms } from '../shaders';
 
 // ============================================================================
-// 10 COMPACT (< 1 KB EACH) NEURAL MATERIAL PROFILES (800 SCALAR PARAMS TOTAL)
-// Used as living PBR-conditioned neural transformers in Hybrid Neural-Guided PBR!
+// 9 COMPACT (< 1 KB EACH) NEURAL MATERIAL PROFILES (720 SCALAR PARAMS TOTAL)
+// Used as living PBR-conditioned neural transformers in Hybrid/NTC Neural PBR!
 // ============================================================================
 
 export const NEURAL_WALL_CONCRETE: NeuralMaterialProfile = {
@@ -206,53 +201,6 @@ export const NEURAL_ECLIPSE_VOID: NeuralMaterialProfile = {
   roughnessRange: [0.76, 0.98],
   cavityRange: [0.20, 0.62],
   microAmp: 0.28,
-};
-
-export const NEURAL_WHITE_LIMINAL: NeuralMaterialProfile = {
-  name: 'NEURAL_WHITE_LIMINAL',
-  freqScale: 0.62,
-  detailScale: 3.8,
-  omega0: 1.85,
-  layer1: {
-    W: [
-      0.54, -0.29, 0.37, 0.21,
-      -0.33, 0.61, 0.24, -0.28,
-      0.29, 0.42, -0.52, 0.19,
-      -0.24, -0.35, 0.39, 0.48,
-    ],
-    b: [0.34, 0.22, -0.11, 0.28],
-  },
-  layer2: {
-    W: [
-      0.52, -0.34, 0.28, 0.19,
-      0.31, 0.48, -0.38, -0.21,
-      -0.41, 0.28, 0.53, -0.24,
-      0.22, -0.39, 0.31, 0.47,
-    ],
-    b: [0.28, 0.16, -0.09, 0.24],
-  },
-  layer3: {
-    W: [
-      0.48, 0.31, -0.36, 0.22,
-      -0.32, 0.54, 0.37, -0.19,
-      0.38, -0.24, 0.49, 0.31,
-      0.26, 0.39, -0.28, 0.46,
-    ],
-    b: [0.46, 0.08, -0.18, 0.38],
-  },
-  microLayer: {
-    W: [
-      0.64, -0.41, 0.33, 0.26,
-      -0.37, 0.61, -0.43, 0.31,
-      0.42, 0.29, -0.59, -0.34,
-      -0.33, 0.39, 0.47, 0.52,
-    ],
-    b: [0.18, -0.04, 0.08, 0.16],
-  },
-  albedoRange: [0.68, 0.96],
-  roughnessRange: [0.58, 0.88],
-  cavityRange: [0.76, 1.06],
-  microAmp: 0.26,
 };
 
 export const NEURAL_THRONE_MONOLITH: NeuralMaterialProfile = {
@@ -552,7 +500,6 @@ export const ALL_NEURAL_MATERIAL_PROFILES: readonly NeuralMaterialProfile[] = [
   NEURAL_WALL_CONCRETE,
   NEURAL_PILLAR_STONE,
   NEURAL_ECLIPSE_VOID,
-  NEURAL_WHITE_LIMINAL,
   NEURAL_THRONE_MONOLITH,
   NEURAL_FLOOR_GRIT,
   NEURAL_CHARCOAL_SKIN,
@@ -621,8 +568,8 @@ function applyFrontierGiAndDebug(
   heightNode: FloatNode,
   u: FilmUniforms | undefined,
   rc3d: RadianceCascades3D | undefined,
-  giScale = 0.85,
-  albedoGiFloor = 0.14,
+  giScale = 1.65,
+  albedoGiFloor = 0.22,
 ): void {
   if (!u) {
     mat.colorNode = baseColorNode;
@@ -642,7 +589,7 @@ function applyFrontierGiAndDebug(
   const cinemaGi = rawGi
     .mul(baseColorNode.mul(float(giScale)).add(float(albedoGiFloor)))
     .mul(u.uNeuralMix);
-  const giDebugVis = rawGi.mul(1.75);
+  const giDebugVis = rawGi.mul(1.85);
   const ntcDebugVis = debugNormalNode.mul(0.5).add(0.5).mul(mix(float(0.62), float(1.18), heightNode));
 
   mat.colorNode = mix(baseColorNode, vec3(0.0), isAnyDebug);
@@ -702,8 +649,6 @@ export function createHybridArchitectureMaterial(
     ? decodeTriplanarNtcPbr(options.ntcMat, wp, wn, uvScale, uvWarpOffset, {
         eclipseTarget: morphEclipse ? NTC_ECLIPSE_VOID_WEIGHTS : undefined,
         eclipseUniform: morphEclipse ? u.uEclipseMix : undefined,
-        whiteTarget: NTC_WHITE_LIMINAL_WEIGHTS,
-        whiteUniform: u.uWhiteLiminal,
         creviceGated: true,
       })
     : sampleTriplanarPbr(pbrSet, wp, wn, uvScale, uvWarpOffset);
@@ -739,6 +684,21 @@ export function createHybridArchitectureMaterial(
     u.uNeuralMix,
   );
 
+  // Filthy damp green kaayi (algae/moss) organic mask clinging to damp lower walls, pier bases (y < 2.4m), and stone cracks
+  const kaayiBand = float(1.0).sub(smoothstep(0.08, 2.45, wp.y));
+  const kaayiPatch = smoothstep(
+    0.34,
+    0.82,
+    domainWarp.w.mul(0.54)
+      .add(sin(wp.x.mul(1.35).add(wp.z.mul(0.92))).mul(0.24).add(0.24))
+      .add(poreCreep.mul(0.36)),
+  );
+  const kaayiMask = clamp(
+    kaayiBand.mul(kaayiPatch).mul(float(0.42).add(liveFloorWet.mul(0.58)).add(hybrid.creviceMask.mul(0.35))),
+    0.0,
+    1.0,
+  );
+
   const surfaceColor = Fn(() => {
     // Base artist concrete albedo tinted + modulated by neural non-repeating macro-grime & cavity AO
     const baseCol = pbr.albedo.mul(color(tintHex)).mul(hybrid.albedoFactor).toVar();
@@ -750,12 +710,12 @@ export function createHybridArchitectureMaterial(
     }
 
     // Capillary moisture creep darkens pores & lower concrete into glossy wet basalt-slate
-    const wetDarken = mix(
-      float(1.0),
-      float(0.32),
-      capillaryWet.mul(float(1.0).sub(u.uWhiteLiminal.mul(0.65))),
-    );
+    const wetDarken = mix(float(1.0), float(0.34), capillaryWet);
     baseCol.mulAssign(wetDarken);
+
+    // Main brutalist chamber filthy damp olive-green kaayi (algae/moss) decay in wet pores & lower stone!
+    const kaayiCol = mix(vec3(0.032, 0.064, 0.024), vec3(0.056, 0.098, 0.038), poreCreep);
+    baseCol.assign(mix(baseCol, kaayiCol, kaayiMask.mul(0.56)));
 
     // Crevice-first Shot 07 Eclipse oxidized moss stipple & void darkening bleeding from cracks!
     if (morphEclipse) {
@@ -765,12 +725,6 @@ export function createHybridArchitectureMaterial(
       baseCol.assign(crackVoid.add(mossVeinCol.mul(hybrid.mossBleed).mul(0.42).mul(hybrid.creviceMask.add(0.25))));
     }
 
-    // Crevice-aware [F] White Liminal Room: bleach flat planes crisp sterile white while preserving real dark micro-cracks!
-    const whiteFlat = vec3(0.86, 0.87, 0.89).mul(mix(float(0.84), float(1.04), pbr.height));
-    const whiteCreviceLine = mix(float(1.0), float(0.46), hybrid.creviceMask.mul(u.uNeuralMix).mul(0.78));
-    const whiteCol = whiteFlat.mul(whiteCreviceLine);
-    baseCol.assign(mix(baseCol, whiteCol, u.uWhiteLiminal));
-
     // Faint cold rim catch from central 15.5m atrium light-well on top-facing ledges
     const topCatch = smoothstep(0.42, 0.94, wn.y).mul(0.075).mul(u.uFluorescentK);
     baseCol.addAssign(vec3(topCatch));
@@ -779,9 +733,9 @@ export function createHybridArchitectureMaterial(
   });
 
   const archCol = surfaceColor();
-  applyFrontierGiAndDebug(mat, archCol, pbr.normal, hybrid.heightCombined, u, options.rc3d, 0.85, 0.12);
+  applyFrontierGiAndDebug(mat, archCol, pbr.normal, hybrid.heightCombined, u, options.rc3d, 1.65, 0.22);
   mat.roughnessNode = clamp(
-    mix(hybrid.roughness, float(0.14), capillaryWet.mul(0.82)),
+    mix(mix(hybrid.roughness, float(0.14), capillaryWet.mul(0.82)), float(0.58), kaayiMask.mul(0.45)),
     0.12,
     0.97,
   );
@@ -823,10 +777,7 @@ export function createHybridFissureWalkwayMaterial(
   const tiledUV = vec2(pUV.x, pUV.y.mul(3.5));
 
   const decodedWalk = walkwayNtc
-    ? decodeNtcPbr(walkwayNtc.hiTex, walkwayNtc.loTex, tiledUV, walkwayNtc.weights, {
-        whiteTarget: NTC_WHITE_LIMINAL_WEIGHTS,
-        whiteUniform: u.uWhiteLiminal,
-      })
+    ? decodeNtcPbr(walkwayNtc.hiTex, walkwayNtc.loTex, tiledUV, walkwayNtc.weights)
     : null;
 
   const hTex = decodedWalk ? decodedWalk.height : texture(walkwayPbr.height, tiledUV).r;
@@ -859,11 +810,16 @@ export function createHybridFissureWalkwayMaterial(
   const domain = evalNeuralDomainWarp(wp, 0.35);
 
   const walkwayColor = Fn(() => {
-    // Non-repeating macro concrete weathering over real artist walkway PNG
+    // Non-repeating macro concrete weathering over real artist walkway PNG / NTC
     const macroGrime = mix(float(1.0), mix(float(0.74), float(1.14), domain.w), u.uNeuralMix);
-    const stoneDark = albTex.mul(vec3(0.62, 0.64, 0.66)).mul(macroGrime);
-    const stoneWhite = mix(vec3(0.76, 0.78, 0.80), vec3(0.92, 0.93, 0.95), hTex);
-    const concreteSlab = mix(stoneDark, stoneWhite, u.uWhiteLiminal);
+    const concreteSlab = albTex.mul(vec3(0.62, 0.64, 0.66)).mul(macroGrime).toVar();
+
+    // Damp filthy olive-green kaayi clinging to the wet fissure shoulders & edge cracks
+    const fissureShoulder = smoothstep(0.06, 0.52, crackMask).mul(float(1.0).sub(smoothstep(0.45, 0.85, crackMask)));
+    const walkKaayi = fissureShoulder
+      .add(smoothstep(0.55, 0.96, abs(pUV.x.sub(0.5)).mul(2.0)).mul(0.55))
+      .mul(smoothstep(0.32, 0.80, domain.w.mul(0.65).add(float(1.0).sub(hTex).mul(0.35))));
+    concreteSlab.assign(mix(concreteSlab, vec3(0.055, 0.135, 0.036), clamp(walkKaayi, 0.0, 0.72)));
 
     // Jet ink-black liquid meniscus inside the fissure, physically pulsing with live handwiredFluid!
     const fluidShimmer = abs(fluidWave).mul(0.28).add(fluidSlope.mul(0.45)).mul(u.uNeuralMix);
@@ -876,7 +832,7 @@ export function createHybridFissureWalkwayMaterial(
 
   const walkCol = walkwayColor();
   const bumpHeight = mix(hTex, float(0.12).add(fluidWave.mul(0.32).mul(u.uNeuralMix)), crackMask);
-  applyFrontierGiAndDebug(mat, walkCol, normTex, bumpHeight, u, rc3d, 0.80, 0.10);
+  applyFrontierGiAndDebug(mat, walkCol, normTex, bumpHeight, u, rc3d, 1.55, 0.18);
   mat.roughnessNode = clamp(
     mix(mix(float(0.88), float(0.68), hTex), mix(float(0.44), float(0.36), u.uNeuralMix), crackMask),
     0.30,
@@ -906,8 +862,6 @@ export function createHybridSkinnedCharcoalMaterial(
     sheenRoughness?: number;
     ntcMat?: NtcLoadedMaterial | null;
     rc3d?: RadianceCascades3D;
-    /** Optional bind-pose facial anchor bounds (passed ONLY for ANNY Justice Lady skin mesh). */
-    facialAnchors?: FaceAnchorBounds;
   } = {},
 ): THREE.MeshStandardNodeMaterial {
   const tintHex = options.tintHex ?? 0x3a3b40;
@@ -958,8 +912,11 @@ export function createHybridSkinnedCharcoalMaterial(
     );
 
     // Chiaroscuro top-lit rim + subtle damp brow/shoulder sheen shifting cold silver -> oxidized moss eclipse
+    // Dim green Eclipse rim during Act III crimson bleed so arterial red 3D RC-GI bounce dominates JL & Finisher!
     const rimChamber = vec3(0.60, 0.64, 0.70).mul(u.uFluorescentK.mul(0.80).add(0.10));
-    const rimEclipse = vec3(0.46, 0.70, 0.25).mul(u.uOrbGlow.mul(0.95).add(0.24));
+    const rimEclipse = vec3(0.46, 0.70, 0.25)
+      .mul(u.uOrbGlow.mul(0.95).add(0.24))
+      .mul(float(1.0).sub(u.uCrimsonBleed.mul(0.88)));
     const rimCol = mix(rimChamber, rimEclipse, u.uEclipseMix);
 
     const baseSoot = pbr.albedo.mul(color(tintHex)).mul(sootGain);
@@ -967,24 +924,14 @@ export function createHybridSkinnedCharcoalMaterial(
   });
 
   const charHeight = clamp(pbr.height.add(charNet.y.mul(0.16).mul(u.uNeuralMix)), 0.0, 1.0);
-  // Real 3D RC-GI wraps characters cleanly (including faint upward arterial crimson blood bounce on Shot 10!)
-  applyFrontierGiAndDebug(mat, charColor(), pbr.normal, charHeight, u, options.rc3d, 0.92, 0.16);
+  // Real 3D RC-GI wraps characters cleanly (including unmistakably visible arterial crimson blood bounce on Shot 10!)
+  applyFrontierGiAndDebug(mat, charColor(), pbr.normal, charHeight, u, options.rc3d, 1.85, 0.28);
   mat.roughnessNode = clamp(
     mix(pbr.roughness, pbr.roughness.add(charNet.w.mul(0.14)).sub(0.05), u.uNeuralMix),
     0.28,
     0.96,
   );
   mat.normalNode = bumpMap(charHeight, mix(float(0.026), float(0.044), u.uNeuralMix));
-
-  // Module 2: Apply audio/emotion-driven bind-pose micro-facial displacement ONLY on Justice Lady's skin mesh
-  if (options.facialAnchors) {
-    mat.positionNode = createJusticeLadyFacialPositionNode(
-      positionLocal,
-      restPos,
-      u,
-      options.facialAnchors,
-    );
-  }
   return mat;
 }
 
@@ -1047,9 +994,11 @@ export function createHybridSkinnedSaariMaterial(
       .mul(mix(float(1.0), fineWeave, u.uNeuralMix));
     const borderTint = vec3(0.044, 0.046, 0.052).mul(mix(float(0.74), float(1.18), pbr.height));
 
-    // Subtle handloom silk sheen catching cold atrium light / oxidized moss eclipse rim
+    // Subtle handloom silk sheen catching cold atrium light / oxidized moss eclipse rim (dims in Act III for red GI!)
     const rimChamber = vec3(0.40, 0.43, 0.48).mul(u.uFluorescentK.mul(0.70).add(0.10));
-    const rimEclipse = vec3(0.34, 0.54, 0.20).mul(u.uOrbGlow.mul(0.80).add(0.20));
+    const rimEclipse = vec3(0.34, 0.54, 0.20)
+      .mul(u.uOrbGlow.mul(0.80).add(0.20))
+      .mul(float(1.0).sub(u.uCrimsonBleed.mul(0.88)));
     const sheenGain = mix(float(0.14), clamp(float(0.32).add(silkNet.z.mul(0.10)), 0.18, 0.44), u.uNeuralMix);
     const sheen = mix(rimChamber, rimEclipse, u.uEclipseMix).mul(grazing).mul(sheenGain);
 
@@ -1061,7 +1010,7 @@ export function createHybridSkinnedSaariMaterial(
     0.0,
     1.0,
   );
-  applyFrontierGiAndDebug(mat, saariColor(), pbr.normal, saariHeight, u, rc3d, 0.65, 0.08);
+  applyFrontierGiAndDebug(mat, saariColor(), pbr.normal, saariHeight, u, rc3d, 1.25, 0.16);
   mat.roughnessNode = clamp(
     mix(pbr.roughness, mix(pbr.roughness, float(0.52), foldWave.mul(0.36).add(silkNet.w.mul(0.12))), u.uNeuralMix),
     0.46,
@@ -1101,7 +1050,7 @@ export function createNeuralForgedIronMaterial(
 
   const plainCol = color(baseHex);
   const hybridCol = mix(plainCol, color(rustHex), rustMask.mul(0.58)).mul(mix(float(1.0), neural.x.mul(neural.w), nMix));
-  applyFrontierGiAndDebug(mat, hybridCol, normalize(normalWorld), neural.y, options.uniforms, options.rc3d, 0.52, 0.08);
+  applyFrontierGiAndDebug(mat, hybridCol, normalize(normalWorld), neural.y, options.uniforms, options.rc3d, 1.25, 0.18);
   mat.roughnessNode = clamp(
     mix(float(0.36), mix(neural.z.mul(0.58), float(0.82), rustMask), nMix),
     0.18,
@@ -1169,7 +1118,7 @@ export function createNeuralSplinteredWoodMaterial(
   const stretched = vec3(positionLocal.x.mul(3.5), positionLocal.y.mul(0.45), positionLocal.z.mul(3.5));
   const neural = evalNeuralMaterial3D(stretched, normalize(normalWorld), NEURAL_SPLINTERED_WOOD);
   const woodCol = color(0x3e3024).mul(mix(float(1.0), neural.x.mul(neural.w), nMix));
-  applyFrontierGiAndDebug(mat, woodCol, normalize(normalWorld), neural.y, u, rc3d, 0.72, 0.10);
+  applyFrontierGiAndDebug(mat, woodCol, normalize(normalWorld), neural.y, u, rc3d, 1.45, 0.18);
   mat.roughnessNode = clamp(mix(float(0.92), neural.z, nMix), 0.72, 0.96);
   mat.normalNode = bumpMap(neural.y, float(0.035).mul(nMix));
   return mat;

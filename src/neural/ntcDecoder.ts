@@ -94,10 +94,6 @@ export interface NtcMorphOptions {
   eclipseTarget?: NtcOutputHead;
   /** `uEclipseMix` uniform `[0..1]`. */
   eclipseUniform?: FloatNode;
-  /** Optional target `(W2, b2)` head for `[F] White Liminal Room` morphing. */
-  whiteTarget?: NtcOutputHead;
-  /** `uWhiteLiminal` uniform `[0..1]`. */
-  whiteUniform?: FloatNode;
   /** When true, gates Shot 07 Eclipse weight-morphing by decoded stone crevices (`1 - height`). */
   creviceGated?: boolean;
 }
@@ -133,28 +129,6 @@ export const NTC_ECLIPSE_VOID_WEIGHTS: NtcOutputHead = {
      0.42,  0.30, -0.26,  0.28,  0.35, -0.22,  0.24, -0.18,
   ],
   b2: [-3.15, -1.65, -3.25, 0.0, 0.0, -0.45, 0.72, -0.65],
-};
-
-/**
- * Live Weight-Space Morph Target #2 — `[F] White Liminal Room` `(W2, b2)`.
- * Bleaches flat concrete planes bright sterile white while keeping real decoded fractures dark.
- */
-export const NTC_WHITE_LIMINAL_WEIGHTS: NtcOutputHead = {
-  W2: [
-    // Rows 0..2: albedoRGB -> bright chalk-white concrete
-     0.32,  0.24, -0.18,  0.20,  0.28, -0.14,  0.18, -0.12,
-     0.32,  0.24, -0.18,  0.20,  0.28, -0.14,  0.18, -0.12,
-     0.34,  0.25, -0.17,  0.21,  0.29, -0.13,  0.19, -0.11,
-    // Rows 3..5: normalXY & height preserved
-     0.58, -0.34,  0.40, -0.26,  0.32,  0.22, -0.20,  0.18,
-    -0.36,  0.54, -0.24,  0.42, -0.22,  0.30,  0.22, -0.24,
-     0.52,  0.36, -0.38,  0.34,  0.42, -0.28,  0.28, -0.20,
-    // Row 6: roughness -> chalky matte brutalist white
-    -0.18,  0.26,  0.20, -0.14,  0.24,  0.16, -0.12,  0.12,
-    // Row 7: cavityAO -> preserve hairline dark concrete cracks
-     0.55,  0.38, -0.32,  0.34,  0.44, -0.26,  0.30, -0.22,
-  ],
-  b2: [1.65, 1.70, 1.78, 0.0, 0.0, 0.15, 1.35, 0.45],
 };
 
 /** Portable TSL sigmoid `1 / (1 + exp(-x))` for `vec4` (100% WGSL + GLSL safe). */
@@ -213,13 +187,6 @@ export function decodeNtcLatentsTSL(
     const eclLin = evalLinear8x8TSL(hA, hB, morph.eclipseTarget.W2, morph.eclipseTarget.b2);
     outLo = mix(outLo, eclLin.lo, m);
     outHi = mix(outHi, eclLin.hi, m);
-  }
-
-  // Live `(W2, b2)` weight-space morphing for `[F] White Liminal Room`
-  if (morph?.whiteTarget && morph.whiteUniform) {
-    const whtLin = evalLinear8x8TSL(hA, hB, morph.whiteTarget.W2, morph.whiteTarget.b2);
-    outLo = mix(outLo, whtLin.lo, morph.whiteUniform);
-    outHi = mix(outHi, whtLin.hi, morph.whiteUniform);
   }
 
   const yA = sigmoidVec4(outLo); // [albedoR, albedoG, albedoB, normalX_01]
@@ -333,8 +300,6 @@ export function decodeNtcPbrCPU(
   options?: {
     eclipseTarget?: NtcOutputHead;
     eclipseMix?: number;
-    whiteTarget?: NtcOutputHead;
-    whiteMix?: number;
     creviceGated?: boolean;
   },
 ): DecodedNtcPbrCPU {
@@ -372,12 +337,6 @@ export function decodeNtcPbrCPU(
       : em;
     const ecl = evalLin8(h, options.eclipseTarget.W2, options.eclipseTarget.b2);
     pre = pre.map((v, i) => v * (1 - m) + ecl[i] * m);
-  }
-
-  if (options?.whiteTarget && (options.whiteMix ?? 0) > 0) {
-    const wm = options.whiteMix ?? 0;
-    const wht = evalLin8(h, options.whiteTarget.W2, options.whiteTarget.b2);
-    pre = pre.map((v, i) => v * (1 - wm) + wht[i] * wm);
   }
 
   const y = pre.map(sigmoid);

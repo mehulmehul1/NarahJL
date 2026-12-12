@@ -7,7 +7,6 @@ import {
   Eye,
   Film,
   Compass,
-  Sun,
   Video,
   Download,
   ChevronDown,
@@ -33,7 +32,6 @@ const INITIAL_HUD: FilmHudSnapshot = {
   captionOpacity: 0,
   stepInside: false,
   freeFly: false,
-  whiteLiminal: false,
   surveillance: false,
   neuralPbrEnabled: true,
   debugMode: 0,
@@ -49,11 +47,10 @@ const INITIAL_HUD: FilmHudSnapshot = {
     rcGiActive: true,
     fluidResolution: 256,
     fluidParams: 320,
-    materialParams: 800,
+    materialParams: 720,
     opticsParams: 140,
     activeImpulses: 0,
     eclipseMorphPct: 0,
-    whiteMorphPct: 0,
   },
 };
 
@@ -127,7 +124,7 @@ export default function App() {
     };
   }, [dockPinnedHidden]);
 
-  // Global Cinema Keyboard Shortcuts (Space, E, C, V, F, G, H, M)
+  // Global Cinema Keyboard Shortcuts (Space, E, C, V, G, H, M, N, I)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -144,8 +141,6 @@ export default function App() {
         ctrl.returnToFilm();
       } else if (e.code === 'KeyV') {
         ctrl.toggleFreeFly();
-      } else if (e.code === 'KeyF') {
-        ctrl.toggleWhiteLiminal();
       } else if (e.code === 'KeyG') {
         ctrl.toggleSurveillance();
       } else if (e.code === 'KeyH') {
@@ -178,7 +173,7 @@ export default function App() {
       data-shot={hud.shotCode}
       data-time={hud.time.toFixed(1)}
       data-mode={hud.stepInside ? (hud.freeFly ? 'step-inside-fly' : 'step-inside-walk') : 'directed'}
-      data-grade={hud.whiteLiminal ? 'white-liminal' : hud.surveillance ? 'surveillance' : `act-${hud.act}`}
+      data-grade={hud.surveillance ? 'surveillance' : `act-${hud.act}`}
       data-neural={hud.neuralPbrEnabled ? (hud.neural.ntcLoaded ? 'ntc' : 'hybrid') : 'classic'}
       data-debug={hud.debugMode}
     >
@@ -462,23 +457,8 @@ export default function App() {
                 )}
               </div>
 
-              {/* Right: Cinema Modes ([F] White Room, [G] Surv Cam, 2.39:1, Export, Hide) */}
+              {/* Right: Cinema Modes ([G] Surv Cam, 2.39:1, Export, Hide) */}
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => ctrl?.toggleWhiteLiminal()}
-                  aria-pressed={hud.whiteLiminal}
-                  title="White Liminal Room Alternate Dimension [F]"
-                  className={`flex items-center gap-1 px-2.5 py-1.5 border text-xs transition-colors whitespace-nowrap shrink-0 ${
-                    hud.whiteLiminal
-                      ? 'bg-neutral-100 text-neutral-950 border-neutral-100'
-                      : 'border-white/12 text-neutral-300 hover:text-white'
-                  }`}
-                >
-                  <Sun className="w-3.5 h-3.5" />
-                  <span>[F] White</span>
-                </button>
-
                 <button
                   type="button"
                   onClick={() => ctrl?.toggleSurveillance()}

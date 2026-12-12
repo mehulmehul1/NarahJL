@@ -56,7 +56,6 @@ import {
 import {
   decodeNtcPbr,
   NTC_ECLIPSE_VOID_WEIGHTS,
-  NTC_WHITE_LIMINAL_WEIGHTS,
   type NtcLoadedMaterial,
 } from './neural/ntcDecoder';
 import type { RadianceCascades3D } from './neural/radianceCascades3D';
@@ -82,7 +81,6 @@ export function createFilmUniforms() {
     uMonochrome: uniform(1.0),
     uMossSplit: uniform(0.0),
     uCrimsonBleed: uniform(0.0),
-    uWhiteLiminal: uniform(0.0),
     uSurveillance: uniform(0.0),
     uExposure: uniform(1.04),
     uVignette: uniform(0.58),
@@ -94,16 +92,7 @@ export function createFilmUniforms() {
     uNeuralMix: uniform(1.0),
     /** 0 = Final Cinema, 1 = Raw 3D Radiance Cascades GI Only, 2 = NTC Decoded Normals & Height */
     uDebugMode: uniform(0.0),
-    uGiIntensity: uniform(0.72),
-    /** Module 2: Audio/Emotion-Driven Neural Micro-Facial Displacement uniforms (ANNY Justice Lady ONLY) */
-    uJlBreathFlare: uniform(0.0),
-    uJlLipShiver: uniform(0.0),
-    uJlUnfinishedSmile: uniform(0.0),
-    uJlJawOpen: uniform(0.0),
-    uJlEyeSquint: uniform(0.0),
-    uJlHeadRight: uniform(new THREE.Vector3(1, 0, 0)),
-    uJlHeadUp: uniform(new THREE.Vector3(0, 1, 0)),
-    uJlHeadForward: uniform(new THREE.Vector3(0, 0, 1)),
+    uGiIntensity: uniform(1.0),
   };
 }
 
@@ -149,8 +138,6 @@ export function createMirrorFloorMaterial(
     ? decodeNtcPbr(floorNtc.hiTex, floorNtc.loTex, floorUV, floorNtc.weights, {
         eclipseTarget: NTC_ECLIPSE_VOID_WEIGHTS,
         eclipseUniform: u.uEclipseMix,
-        whiteTarget: NTC_WHITE_LIMINAL_WEIGHTS,
-        whiteUniform: u.uWhiteLiminal,
         creviceGated: true,
       })
     : null;
@@ -225,12 +212,15 @@ export function createMirrorFloorMaterial(
     const NdotV = clamp(abs(V.y), 0.0, 1.0);
     const fresnel = pow(float(1.0).sub(NdotV), 3.2);
 
-    // Real artist 08_floor_grit_albedo.png modulated by Hybrid Neural macro-grime & crevice AO
-    const act1Concrete = gritAlb.mul(vec3(0.58, 0.60, 0.63)).mul(hybridGrit.albedoFactor);
-    const whiteCrevice = mix(float(1.0), float(0.54), hybridGrit.creviceMask.mul(u.uNeuralMix).mul(0.7));
-    const whiteFloor = mix(vec3(0.78, 0.79, 0.81), vec3(0.92, 0.93, 0.95), gritH).mul(whiteCrevice);
-    const dryConcrete = mix(act1Concrete, whiteFloor, u.uWhiteLiminal);
-    const wetConcrete = dryConcrete.mul(0.24);
+    // Real artist 08_floor_grit_albedo.png (or baked NTC) modulated by Hybrid Neural macro-grime & crevice AO
+    const dryConcrete = gritAlb.mul(vec3(0.58, 0.60, 0.63)).mul(hybridGrit.albedoFactor).toVar();
+    // Damp filthy olive-green kaayi (algae) margins ringing Act 1 concrete puddles & pores
+    const puddleRim = smoothstep(0.04, 0.42, wetness).mul(float(1.0).sub(smoothstep(0.45, 0.90, wetness)));
+    const poreMoss = smoothstep(0.30, 0.78, float(1.0).sub(gritH).mul(0.60).add(domainWarp.w.mul(0.40)));
+    const floorKaayi = clamp(puddleRim.mul(1.35).add(wetness.mul(0.28)).mul(poreMoss), 0.0, 0.75)
+      .mul(float(1.0).sub(u.uMirrorFlood));
+    dryConcrete.assign(mix(dryConcrete, vec3(0.052, 0.132, 0.036), floorKaayi));
+    const wetConcrete = dryConcrete.mul(0.28);
     const baseCol = mix(dryConcrete, wetConcrete, wetness);
 
     // Live 3D neural fluid caustic shimmer coupled to wave gradients & blood arterial coagulation
@@ -312,12 +302,18 @@ export function createMirrorFloorMaterial(
           .mul(wetness),
       );
 
-    const bloodMask = smoothstep(0.06, 0.52, fluidBlood);
-    const bloodEdgeSheen = smoothstep(0.08, 0.88, fluidBlood);
-    const coagMod = mix(float(1.0), mix(float(0.76), float(1.18), fluidField.x), u.uNeuralMix);
-    const arterialCrimson = mix(vec3(0.26, 0.007, 0.009), vec3(0.075, 0.002, 0.003), bloodEdgeSheen)
+    const bloodDist = length(wp.xz.sub(u.uBloodCenter.xz));
+    const bloodWarp = fluidField.x.sub(0.5).mul(0.55).add(fluidField.y.sub(0.5).mul(0.32));
+    const radialBlood = float(1.0)
+      .sub(smoothstep(u.uBloodRadius.mul(0.35), u.uBloodRadius.add(0.45), bloodDist.add(bloodWarp)))
+      .mul(smoothstep(0.02, 0.18, u.uBloodRadius));
+    const effectiveBlood = clamp(fluidBlood.max(radialBlood.mul(0.88)), 0.0, 1.0);
+    const bloodMask = smoothstep(0.06, 0.48, effectiveBlood);
+    const bloodEdgeSheen = smoothstep(0.10, 0.88, effectiveBlood);
+    const coagMod = mix(float(1.0), mix(float(0.78), float(1.24), fluidField.x), u.uNeuralMix);
+    const arterialCrimson = mix(vec3(0.46, 0.014, 0.016), vec3(0.16, 0.004, 0.005), bloodEdgeSheen)
       .mul(coagMod)
-      .add(reflRGB.mul(vec3(0.10, 0.008, 0.009)));
+      .add(reflRGB.mul(vec3(0.14, 0.010, 0.011)));
 
     const surface = mix(
       mirrorCol.add(vec3(0.92, 0.95, 0.86).mul(horizonSeam).mul(1.85)),
@@ -339,8 +335,8 @@ export function createMirrorFloorMaterial(
 
   // Inject real 3D Radiance Cascades GI bounce onto Act I concrete floor & dry/damp areas (attenuated on pure Painting 2 mirror!)
   const floorGiBounce = giFloor
-    .mul(floorBaseColor.mul(0.75).add(0.08))
-    .mul(float(1.0).sub(u.uMirrorFlood.mul(0.68)))
+    .mul(floorBaseColor.mul(1.35).add(0.16))
+    .mul(float(1.0).sub(u.uMirrorFlood.mul(0.64)))
     .mul(u.uNeuralMix);
   const cinemaFloorEmissive = floorBaseEmissive.add(floorGiBounce);
   const ntcDebugVis = gritNorm.mul(0.5).add(0.5).mul(mix(float(0.62), float(1.16), gritH));
@@ -589,9 +585,17 @@ export function createCinemaPostPipeline(
 
     const luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
 
-    // Act 1: Stark Silver-Halide Chiaroscuro Monochrome (velvet 95% ink blacks, crisp highlights)
+    // Act 1: Stark Silver-Halide Chiaroscuro Monochrome + filthy damp dark olive-kaayi decay in wet shadows/crevices (NEVER neon!)
     const silverCurve = smoothstep(0.022, 0.95, pow(max(luma, 0.0), 0.98));
-    const silverCol = vec3(silverCurve.mul(0.96), silverCurve.mul(0.98), silverCurve);
+    const silverPure = vec3(silverCurve.mul(0.96), silverCurve.mul(0.98), silverCurve);
+    const kaayiShadowGate = float(1.0).sub(smoothstep(0.42, 0.78, silverCurve));
+    const kaayiDetector = smoothstep(0.014, 0.085, col.g.sub(max(col.r, col.b).mul(1.14))).mul(kaayiShadowGate);
+    const kaayiTint = vec3(
+      silverCurve.mul(0.62),
+      silverCurve.mul(0.80),
+      silverCurve.mul(0.46),
+    );
+    const silverCol = mix(silverPure, kaayiTint, kaayiDetector.mul(0.62));
 
     // Act 2: Painting 2 Obsidian + Oxidized Moss-Green & Dusty-Gold Split-Tone
     const shadowTint = vec3(0.014, 0.032, 0.016);
@@ -604,18 +608,19 @@ export function createCinemaPostPipeline(
     );
     const act2Col = mix(col.mul(vec3(0.86, 1.05, 0.78)), splitCol, 0.40);
 
-    // Act 3: Selective Arterial Crimson Bleed — ONLY oxblood-crimson breaks obsidian monochrome
-    const crimsonDetector = smoothstep(0.03, 0.13, col.r.sub(max(col.g, col.b).mul(1.42)));
-    const act3Base = mix(silverCol.mul(0.82), act2Col.mul(0.70), 0.42);
-    const act3Col = mix(act3Base, vec3(col.r.mul(1.25), col.g.mul(0.16), col.b.mul(0.14)), crimsonDetector);
+    // Act 3: Selective Arterial Crimson Bleed — preserves BOTH the blood pool AND subtle upward arterial 3D RC-GI bounce!
+    const crimsonExcess = col.r.sub(max(col.g, col.b).mul(1.06));
+    const crimsonDetector = smoothstep(0.005, 0.044, crimsonExcess);
+    const act3Base = mix(silverCol.mul(0.76), act2Col.mul(0.52), 0.24);
+    const arterialBounceCol = vec3(
+      col.r.mul(1.48),
+      col.g.mul(0.16),
+      col.b.mul(0.14),
+    );
+    const act3Col = mix(act3Base, arterialBounceCol, crimsonDetector);
 
     const act12 = mix(silverCol, act2Col, u.uMossSplit);
     col.assign(mix(act12, act3Col, u.uCrimsonBleed));
-
-    // [F] White Liminal Room: High-key bleached concrete alternate dimension
-    const bleachedLuma = pow(clamp(luma.mul(1.92).add(0.20), 0.0, 1.0), 0.70);
-    const whiteLiminalCol = vec3(bleachedLuma.mul(0.97), bleachedLuma.mul(0.98), bleachedLuma);
-    col.assign(mix(col, whiteLiminalCol, u.uWhiteLiminal));
 
     // [G] Surveillance Cam CRT scanlines
     const scanline = sin(sampleUV.y.mul(360.0).mul(3.14159)).mul(0.08).add(0.92);

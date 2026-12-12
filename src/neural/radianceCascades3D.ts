@@ -85,7 +85,6 @@ export interface RadianceCascadesStepParams {
   bloodCenterZ: number;
   bloodRadius: number;
   crimsonBleed: number;
-  whiteLiminal: boolean;
   throneVisible: boolean;
   actors: readonly RcActorOccluder[];
 }
@@ -333,7 +332,6 @@ export function createRadianceCascades3D(
   const uOrbGlow = uniform(0.0);
   const uSphereGi = uniform(0.0);
   const uBloodEmitter = uniform(new THREE.Vector4(-1.8, 3.2, 0.0, 0.0)); // x, z, radius, crimsonBleed
-  const uWhiteLiminal = uniform(0.0);
   const uThroneVisible = uniform(1.0);
   const uBounceEnable = uniform(0.0); // 0 on first warmup clear, 1 on subsequent multi-bounce passes
 
@@ -357,8 +355,8 @@ export function createRadianceCascades3D(
     const horizonBand = exp(abs(dir.y.sub(0.04)).mul(-11.0));
     const upperSky = smoothstep(-0.08, 0.55, dir.y);
 
-    // Painting 2 oxidized moss-green planetary orb + luminous horizon seam (dims during Act III blood-bleed so crimson floor GI dominates!)
-    const act3SkyDim = float(1.0).sub(uBloodEmitter.w.mul(0.74));
+    // Painting 2 oxidized moss-green planetary orb + luminous horizon seam (dims strongly during Act III blood-bleed so crimson floor GI dominates!)
+    const act3SkyDim = float(1.0).sub(uBloodEmitter.w.mul(0.90));
     const eclipseSkyCol = vec3(0.14, 0.24, 0.09)
       .mul(upperSky.mul(0.55).add(0.20))
       .add(vec3(0.46, 0.62, 0.34).mul(horizonBand).mul(0.75))
@@ -366,11 +364,10 @@ export function createRadianceCascades3D(
       .mul(uEclipseMix)
       .mul(act3SkyDim);
 
-    // Act I cold high-altitude night-sky trickle through open atrium slits & white liminal void
-    const whiteSkyCol = vec3(0.78, 0.80, 0.84).mul(upperSky.mul(0.5).add(0.5)).mul(uWhiteLiminal);
+    // Act I cold high-altitude night-sky trickle through open atrium slits
     const act1SlitSky = vec3(0.025, 0.032, 0.042).mul(upperSky).mul(float(1.0).sub(uEclipseMix));
 
-    return eclipseSkyCol.add(whiteSkyCol).add(act1SlitSky);
+    return eclipseSkyCol.add(act1SlitSky);
   };
 
   // ============================================================================
@@ -487,11 +484,7 @@ export function createRadianceCascades3D(
     );
 
     // Surface diffuse albedo for physically plausible multi-bounce reflection
-    const baseStoneAlbedo = mix(
-      vec3(0.34, 0.36, 0.39),
-      vec3(0.76, 0.78, 0.81),
-      uWhiteLiminal,
-    );
+    const baseStoneAlbedo = vec3(0.36, 0.38, 0.41);
     const eclipseFloorAlbedo = vec3(0.18, 0.28, 0.12);
     const surfaceAlbedo = mix(
       mix(baseStoneAlbedo, eclipseFloorAlbedo, uEclipseMix.mul(floorOcc)),
@@ -505,7 +498,7 @@ export function createRadianceCascades3D(
     const tubeAlong = clamp(tubeRel.z, -1.05, 1.05);
     const tubeDist = length(vec3(tubeRel.x.sub(tubeAlong.mul(0.24)), tubeRel.y.sub(tubeAlong.mul(0.12)), tubeRel.z.sub(tubeAlong)));
     const tubeGlow = exp(tubeDist.mul(tubeDist).mul(-1.9)).mul(uFluorescentK);
-    const tubeEmissive = vec3(11.5, 12.2, 13.0).mul(tubeGlow);
+    const tubeEmissive = vec3(12.2, 12.9, 13.8).mul(tubeGlow);
 
     // Floor direct illumination pool beneath the overhead fluorescent spotlight so floor bounces real light up onto piers!
     const spotFloorDist = length(vec2(wp.x.mul(0.95), wp.z.add(4.85)));
@@ -514,14 +507,11 @@ export function createRadianceCascades3D(
       .mul(floorOcc)
       .mul(uFluorescentK)
       .mul(chamberPresence);
-    const spotBounceSeed = vec3(2.35, 2.48, 2.65).mul(spotFloorDirect);
+    const spotBounceSeed = vec3(2.85, 3.00, 3.20).mul(spotFloorDirect);
 
     // 2. High Clerestory Light-Slits (x = ±4.52, y = 10.4..13.8m) -> cold slate-blue shafts!
     const slitProx = smoothstep(0.95, 0.15, abs(absX.sub(float(4.52).add(expandX)))).mul(isSlitWindow);
-    const slitEmissive = vec3(2.9, 3.45, 4.25)
-      .mul(slitProx)
-      .mul(chamberPresence)
-      .mul(mix(float(1.0), float(2.2), uWhiteLiminal));
+    const slitEmissive = vec3(3.2, 3.8, 4.65).mul(slitProx).mul(chamberPresence);
 
     // 3. Unseen Sphere of the Universe (0.35, 1.62, -1.6) — restrained silver-halide pulse in Shots 03/06
     const sphereDist = length(wp.sub(vec3(0.35, 1.62, -1.6)));
@@ -531,22 +521,22 @@ export function createRadianceCascades3D(
 
     // 4. 21.6m Planetary Eclipse Orb (when near/inside volume in Shot 07, plus far-sky bounce in Shots 08-12!)
     const orbDist = length(wp.sub(uOrbPos));
-    const orbNearEmissive = vec3(3.2, 5.2, 1.7)
+    const orbNearEmissive = vec3(3.4, 5.6, 1.8)
       .mul(exp(orbDist.mul(-0.22)))
       .mul(uOrbGlow)
-      .mul(float(1.0).sub(uBloodEmitter.w.mul(0.55)));
+      .mul(float(1.0).sub(uBloodEmitter.w.mul(0.90)));
 
     // 5. Shot 10-12 Arterial Crimson Blood Pool (`uBloodEmitter = (x, z, radius, crimsonBleed)`)
-    //    Stamps rich deep oxblood-crimson upward bounce radiance directly onto floor voxels!
+    //    Stamps vivid pure arterial red upward bounce radiance directly into floor voxels!
     const bDist = length(vec2(wp.x.sub(uBloodEmitter.x), wp.z.sub(uBloodEmitter.y)));
     const bRad = max(uBloodEmitter.z, 0.05);
     const bloodDisk = float(1.0)
-      .sub(smoothstep(bRad.mul(0.20), bRad.mul(1.35), bDist))
+      .sub(smoothstep(bRad.mul(0.22), bRad.mul(1.65), bDist))
       .mul(step(0.05, uBloodEmitter.z))
-      .mul(smoothstep(1.35, 0.15, wp.y));
-    const bloodEmissive = vec3(14.5, 0.24, 0.22)
+      .mul(smoothstep(2.15, 0.10, wp.y));
+    const bloodEmissive = vec3(34.0, 0.02, 0.02)
       .mul(bloodDisk)
-      .mul(max(uBloodEmitter.w, 0.55));
+      .mul(max(uBloodEmitter.w, 0.72));
 
     // --- C. TRUE MULTI-BOUNCE TEMPORAL FEEDBACK (Infinite-Bounce Energy-Conserving GI!) ---
     const prevIrr = samplePacked3DAtlas(prevIrradianceTexNode, uvw, RC_C0_PROBES, RC_C0_TILES).rgb;
@@ -839,7 +829,6 @@ export function createRadianceCascades3D(
       params.bloodRadius,
       params.crimsonBleed,
     );
-    uWhiteLiminal.value = params.whiteLiminal ? 1.0 : 0.0;
     uThroneVisible.value = params.throneVisible ? 1.0 : 0.0;
 
     for (let i = 0; i < RC_MAX_ACTOR_OCCLUDERS; i++) {
@@ -886,7 +875,7 @@ export function createRadianceCascades3D(
     const hemiWeight = clamp(float(0.76).add(worldNormal.y.mul(vertBias).mul(0.38)), 0.35, 1.28);
 
     // Outside chamber bounds during Painting 2 wide shots, blend seamlessly to far moss-green sky irradiance
-    const outerEclipseIrr = vec3(0.10, 0.17, 0.06).mul(uOrbGlow.mul(0.75).add(0.25)).mul(uEclipseMix);
+    const outerEclipseIrr = vec3(0.14, 0.25, 0.08).mul(uOrbGlow.mul(0.80).add(0.25)).mul(uEclipseMix);
     const giRgb = mix(outerEclipseIrr, packed.rgb.mul(hemiWeight), insideFade);
 
     return giRgb.mul(giIntensity);

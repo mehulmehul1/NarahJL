@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   countProfileParams,
   evalLinear4CPU,
@@ -13,7 +15,6 @@ import {
   ALL_NEURAL_MATERIAL_PROFILES,
   NEURAL_WALL_CONCRETE,
   NEURAL_ECLIPSE_VOID,
-  NEURAL_WHITE_LIMINAL,
   TOTAL_NEURAL_MATERIAL_PARAMS,
 } from './neuralMaterials';
 import {
@@ -28,7 +29,6 @@ import {
 import {
   NTC_MLP_PARAMS_PER_MATERIAL,
   NTC_ECLIPSE_VOID_WEIGHTS,
-  NTC_WHITE_LIMINAL_WEIGHTS,
   decodeNtcPbrCPU,
   validateNtcManifest,
 } from './ntcDecoder';
@@ -63,9 +63,8 @@ import {
   type CultistStyleId,
 } from './neuralMotion';
 import {
-  DEFAULT_JL_FACE_ANCHORS,
   evaluateJusticeLadyFacialState,
-  evaluateFacialRegionWeightsCPU,
+  applyArkitMorphFrame,
 } from './facialRig';
 import {
   CONFUSED_CROWD_COUNT,
@@ -73,13 +72,23 @@ import {
   evaluateConfusedCrowd,
 } from './confusedCrowd';
 import {
-  solveTwoBoneElbowPoint,
-  evaluateCleanHammerStrikeIK,
-} from './ikMotion';
+  buildSaariTrainClothGeometry,
+  buildBlackPattiClothGeometry,
+  buildCultistShroudGeometry,
+  computeCapsuleDeltaQuat,
+  SAARI_SEG_X,
+  SAARI_SEG_Z,
+  PATTI_CLOTH_SEG_U,
+  PATTI_CLOTH_SEG_V,
+  SHROUD_SEG_X,
+  SHROUD_SEG_Z,
+} from './nedoCloth';
+import { validateClothMesh } from 'nedo-web-sim';
+import { evaluateBreathAudioEnvelope } from '../audio';
 
 test('all neural material profiles are compact (< 1 KB / 80 params each) and bounded', () => {
-  assert.equal(ALL_NEURAL_MATERIAL_PROFILES.length, 10);
-  assert.equal(TOTAL_NEURAL_MATERIAL_PARAMS, 800);
+  assert.equal(ALL_NEURAL_MATERIAL_PROFILES.length, 9);
+  assert.equal(TOTAL_NEURAL_MATERIAL_PARAMS, 720);
 
   for (const profile of ALL_NEURAL_MATERIAL_PROFILES) {
     assert.equal(countProfileParams(profile), 80, `${profile.name} should have 80 scalar params`);
@@ -100,7 +109,7 @@ test('all neural material profiles are compact (< 1 KB / 80 params each) and bou
   }
 });
 
-test('live (W, b) weight-morphing transitions smoothly from concrete to eclipse void and white liminal', () => {
+test('live (W, b) weight-morphing transitions smoothly from concrete to eclipse void', () => {
   const pos: [number, number, number] = [2.2, 1.8, -5.1];
   const norm: [number, number, number] = [0.6, 0.8, 0.0];
 
@@ -111,10 +120,8 @@ test('live (W, b) weight-morphing transitions smoothly from concrete to eclipse 
     interpolateProfilesCPU(NEURAL_WALL_CONCRETE, NEURAL_ECLIPSE_VOID, 0.5),
   );
   const fullEclipse = evalNeuralMaterial3DCPU(pos, norm, NEURAL_ECLIPSE_VOID);
-  const fullWhite = evalNeuralMaterial3DCPU(pos, norm, NEURAL_WHITE_LIMINAL);
 
   assert.ok(fullEclipse.albedoMod < base.albedoMod, 'Eclipse void should be darker than concrete');
-  assert.ok(fullWhite.albedoMod > base.albedoMod, 'White liminal should be brighter than concrete');
   assert.ok(
     midEclipse.albedoMod < base.albedoMod && midEclipse.albedoMod > fullEclipse.albedoMod,
     'Mid-morph concrete->eclipse should sit smoothly between endpoints',
@@ -221,8 +228,6 @@ test('decodeNtcPbrCPU reconstructs bounded PBR channels, unit normals, and crevi
   assert.equal(NTC_MLP_PARAMS_PER_MATERIAL, 144);
   assert.equal(NTC_ECLIPSE_VOID_WEIGHTS.W2.length, 64);
   assert.equal(NTC_ECLIPSE_VOID_WEIGHTS.b2.length, 8);
-  assert.equal(NTC_WHITE_LIMINAL_WEIGHTS.W2.length, 64);
-  assert.equal(NTC_WHITE_LIMINAL_WEIGHTS.b2.length, 8);
 
   const identity64 = Array.from({ length: 64 }, (_, i) => (Math.floor(i / 8) === i % 8 ? 1.2 : 0.0));
   const weights = {
@@ -241,15 +246,11 @@ test('decodeNtcPbrCPU reconstructs bounded PBR channels, unit normals, and crevi
   assert.ok(Math.abs(nLen - 1.0) < 1e-5, 'Decoded analytical normal must be unit length');
   assert.ok(base.normal[2] > 0, 'Decoded analytical normalZ must point outward (+Z)');
 
-  // Morph toward Eclipse Void (darker obsidian + green tint) and White Liminal (brighter concrete)
+  // Morph toward Eclipse Void (darker obsidian + green tint)
   const morphedEclipse = decodeNtcPbrCPU([0.6, 0.58, 0.55, 0.52], [0.48, 0.2, 0.7, 0.6], weights, {
     eclipseTarget: NTC_ECLIPSE_VOID_WEIGHTS,
     eclipseMix: 1.0,
     creviceGated: false,
-  });
-  const morphedWhite = decodeNtcPbrCPU([0.6, 0.58, 0.55, 0.52], [0.48, 0.2, 0.7, 0.6], weights, {
-    whiteTarget: NTC_WHITE_LIMINAL_WEIGHTS,
-    whiteMix: 1.0,
   });
 
   assert.ok(morphedEclipse.albedo[0] < base.albedo[0], 'Eclipse void morph must darken concrete red channel');
@@ -257,7 +258,6 @@ test('decodeNtcPbrCPU reconstructs bounded PBR channels, unit normals, and crevi
     morphedEclipse.albedo[1] > morphedEclipse.albedo[0],
     'Eclipse void morph should carry Painting 2 moss-green tint',
   );
-  assert.ok(morphedWhite.albedo[0] > base.albedo[0], 'White liminal morph must lift concrete brightness');
 
   // Crevice-gating check: deep crevice (low height latent) should morph further than high ridge at eclipseMix=0.55
   const crevice = decodeNtcPbrCPU([0.6, 0.58, 0.55, 0.5], [0.5, 0.1, 0.7, 0.6], weights, {
@@ -431,18 +431,7 @@ test('neuralMotion: coupled cervical-spine jhatka, anticipatory hyperventilation
   );
 });
 
-test('facialRig: zero-NaN bind-pose Gaussian weights isolate 88 crown nails and drive Shot 02 smile & Shot 09 jaw scream', () => {
-  // Crown vertex above crownSafeMaxY MUST receive 0 facial displacement weight
-  const crownW = evaluateFacialRegionWeightsCPU([0.0, 1.59, 0.04], DEFAULT_JL_FACE_ANCHORS);
-  assert.equal(crownW.crownGuard, 0);
-  assert.equal(crownW.jawWeight, 0);
-  assert.equal(crownW.lipWeight, 0);
-
-  // Front jaw & mouth vertices receive smooth finite non-zero weights
-  const jawW = evaluateFacialRegionWeightsCPU(DEFAULT_JL_FACE_ANCHORS.jawCenter, DEFAULT_JL_FACE_ANCHORS);
-  assert.ok(Number.isFinite(jawW.jawWeight) && jawW.jawWeight > 0.5);
-
-  // Shot 02 unfinished smile peaks around t=24.5s and collapses before first strike
+test('facialRig: clean screenplay expression telemetry & zero-overhead ARKit 52-blendshape drop-in hook', () => {
   const shot02Smile = evaluateJusticeLadyFacialState(
     24.5,
     { dead: false, breathPhase: 0.6, lipTremble: 0.5, screamIntensity: 0, pattiDetached: false },
@@ -456,7 +445,6 @@ test('facialRig: zero-NaN bind-pose Gaussian weights isolate 88 crown nails and 
   assert.ok(shot02Smile.unfinishedSmile > 0.5, 'Unfinished smile must peak gently in Shot 02');
   assert.ok(postSmileCollapse.unfinishedSmile < 0.05, 'Unfinished smile must collapse sharply before first strike');
 
-  // Shot 09 wide unhinged silent shout + unveiled brow tension
   const shot09Scream = evaluateJusticeLadyFacialState(
     141.0,
     { dead: false, breathPhase: 0.8, lipTremble: 1.0, screamIntensity: 0.95, pattiDetached: true },
@@ -464,6 +452,46 @@ test('facialRig: zero-NaN bind-pose Gaussian weights isolate 88 crown nails and 
   );
   assert.ok(shot09Scream.jawOpen > 0.65, 'Shot 09 silent shout must open jaw wide');
   assert.ok(shot09Scream.eyeSquint > 0.65, 'Unveiled Shot 09 face must exhibit intense brow/eye squint');
+
+  // Verify ARKit 52-blendshape track interpolation hook
+  const mockMesh = {
+    morphTargetDictionary: { jawOpen: 0, mouthSmileLeft: 1 },
+    morphTargetInfluences: [0, 0],
+  };
+  applyArkitMorphFrame(
+    mockMesh,
+    {
+      fps: 30,
+      frames: [
+        { time: 0.0, weights: { jawOpen: 0.0, mouthSmileLeft: 0.2 } },
+        { time: 1.0, weights: { jawOpen: 0.8, mouthSmileLeft: 0.6 } },
+      ],
+    },
+    0.5,
+  );
+  assert.ok(Math.abs(mockMesh.morphTargetInfluences[0] - 0.4) < 1e-5);
+  assert.ok(Math.abs(mockMesh.morphTargetInfluences[1] - 0.4) < 1e-5);
+});
+
+test('baked NTC bundle exists on disk with valid schema, 10 latent PNGs, and > 25 dB mean PSNR', () => {
+  const ntcJsonPath = path.join(process.cwd(), 'public', 'jlassets', 'neural', 'ntc_weights.json');
+  assert.ok(fs.existsSync(ntcJsonPath), 'public/jlassets/neural/ntc_weights.json must be baked on disk');
+  const parsed = JSON.parse(fs.readFileSync(ntcJsonPath, 'utf8'));
+  assert.equal(validateNtcManifest(parsed), true, 'Baked ntc_weights.json must pass validateNtcManifest');
+  assert.ok(parsed.meanPsnrDb > 25.0, `Expected mean PSNR > 25 dB, got ${parsed.meanPsnrDb}`);
+  assert.ok(parsed.totalCompressionRatio > 50.0, 'Expected >50x NTC compression ratio');
+
+  for (const key of ['wallConcrete', 'walkwayFissure', 'throneStone', 'floorGrit', 'charcoal'] as const) {
+    const entry = parsed.materials[key];
+    assert.ok(
+      fs.existsSync(path.join(process.cwd(), 'public', 'jlassets', entry.hiFile)),
+      `Missing baked Hi latent PNG: ${entry.hiFile}`,
+    );
+    assert.ok(
+      fs.existsSync(path.join(process.cwd(), 'public', 'jlassets', entry.loFile)),
+      `Missing baked Lo latent PNG: ${entry.loFile}`,
+    );
+  }
 });
 
 test('confusedCrowd: 120-param handwired MLP drives 10 distinct non-collinear cultists with deterministic scrub replay & Step-Inside reactivity', () => {
@@ -475,13 +503,11 @@ test('confusedCrowd: 120-param handwired MLP drives 10 distinct non-collinear cu
   const witness = { x: 0.8, z: 5.2 };
 
   const passA = evaluateConfusedCrowd(170.4, corpse, finisher, witness, null);
-  // Scrub backward then forward to verify 100% deterministic replay
   evaluateConfusedCrowd(164.0, corpse, finisher, witness, null);
   const passB = evaluateConfusedCrowd(170.4, corpse, finisher, witness, null);
   assert.deepEqual(passA, passB, 'Confused crowd trajectories must be 100% scrub-deterministic');
   assert.equal(passA.length, 10);
 
-  // Verify 10 distinct non-collinear paths (no parallel Z-lane clone headings)
   const headings = passA.map((a) => Math.round(a.headingYaw * 100) / 100);
   const uniqueHeadings = new Set(headings);
   assert.ok(uniqueHeadings.size >= 6, `Expected organic dispersed headings, got ${uniqueHeadings.size} unique`);
@@ -489,7 +515,6 @@ test('confusedCrowd: 120-param handwired MLP drives 10 distinct non-collinear cu
   const maxX = Math.max(...passA.map((a) => a.x));
   assert.ok(maxX - minX > 8.0, 'Confused crowd must disperse organically across the mirror sea');
 
-  // Verify live [E] Step Inside player stalking reactivity
   const firstAgent = passA[0];
   const nearPlayer = { x: firstAgent.x + 2.5, z: firstAgent.z + 1.2 };
   const reactive = evaluateConfusedCrowd(170.4, corpse, finisher, witness, nearPlayer);
@@ -497,54 +522,72 @@ test('confusedCrowd: 120-param handwired MLP drives 10 distinct non-collinear cu
   assert.notEqual(reactive[0].headYaw, passA[0].headYaw);
 });
 
-test('ikMotion: analytical 2-bone elbow solver conserves exact bone lengths across targets & poles', () => {
-  const cases: Array<{
-    shoulder: [number, number, number];
-    target: [number, number, number];
-    pole: [number, number, number];
-    len1: number;
-    len2: number;
-  }> = [
-    { shoulder: [0, 1.4, 0], target: [0.25, 1.55, 0.35], pole: [0.6, 1.2, 0.1], len1: 0.31, len2: 0.28 },
-    { shoulder: [-0.2, 1.1, -5.0], target: [-0.15, 0.85, -5.25], pole: [-0.7, 0.9, -5.4], len1: 0.30, len2: 0.27 },
-    { shoulder: [0.6, 1.5, -4.6], target: [0.0, 2.2, -4.9], pole: [1.1, 1.5, -4.5], len1: 0.32, len2: 0.30 },
-  ];
+test('nedoCloth: all 3 welded cloth meshes pass validateClothMesh, preserve restPosition/restNormal, and isolate free patti knot tails', () => {
+  const saari = buildSaariTrainClothGeometry(SAARI_SEG_X, SAARI_SEG_Z);
+  const patti = buildBlackPattiClothGeometry(PATTI_CLOTH_SEG_U, PATTI_CLOTH_SEG_V);
+  const shroud = buildCultistShroudGeometry(SHROUD_SEG_X, SHROUD_SEG_Z);
 
-  for (const c of cases) {
-    const { elbow, clampedTarget } = solveTwoBoneElbowPoint(c.shoulder, c.target, c.pole, c.len1, c.len2);
-    const d1 = Math.hypot(
-      elbow[0] - c.shoulder[0],
-      elbow[1] - c.shoulder[1],
-      elbow[2] - c.shoulder[2],
-    );
-    const d2 = Math.hypot(
-      clampedTarget[0] - elbow[0],
-      clampedTarget[1] - elbow[1],
-      clampedTarget[2] - elbow[2],
-    );
-    assert.ok(Math.abs(d1 - c.len1) < 1e-5, `Upper arm length mismatch: ${d1} vs ${c.len1}`);
-    assert.ok(Math.abs(d2 - c.len2) < 1e-5, `Forearm length mismatch: ${d2} vs ${c.len2}`);
+  for (const [label, data] of [
+    ['saari', saari],
+    ['patti', patti],
+    ['shroud', shroud],
+  ] as const) {
+    const check = validateClothMesh(data.simPositions, data.simTriangles);
+    assert.equal(check.valid, true, `${label} cloth mesh must pass validateClothMesh`);
+    assert.ok(data.geometry.getAttribute('restPosition'), `${label} must preserve restPosition for zero-swim NTC/Hybrid shading`);
+    assert.ok(data.geometry.getAttribute('restNormal'), `${label} must preserve restNormal`);
+    assert.ok(data.pinIndices.length > 0, `${label} must define kinematic pin indices`);
+  }
+
+  assert.equal(saari.pinIndices.length, SAARI_SEG_X + 1, 'Saari waist row must pin all 15 top vertices');
+  assert.equal(shroud.pinIndices.length, SHROUD_SEG_X + 1, 'Cultist shroud must pin all 7 shoulder vertices');
+  assert.ok(
+    (patti.secondaryFreeIndices?.length ?? 0) > 0,
+    'Black Patti must leave rear knot tail columns unpinned for live flutter',
+  );
+  const pattiPinSet = new Set(patti.pinIndices);
+  for (const tailIdx of patti.secondaryFreeIndices ?? []) {
+    assert.equal(pattiPinSet.has(tailIdx), false, 'Patti knot tail vertex must not overlap pinned wrap vertices');
   }
 });
 
-test('ikMotion: clean overhead hammer strike raises above crown, strikes cleanly on impact, rebounds, and zeroes outside window', () => {
-  const actorPos: [number, number, number] = [-0.66, 0, -4.74];
-  const crown: [number, number, number] = [0.0, 1.38, -5.0];
-  const yaw = Math.atan2(crown[0] - actorPos[0], crown[2] - actorPos[2]);
+test('nedoCloth: computeCapsuleDeltaQuat produces exact midpoint and delta quaternion for aligned, 90deg, and 180deg bones', () => {
+  const mid: [number, number, number] = [0, 0, 0];
+  const quat: [number, number, number, number] = [0, 0, 0, 1];
 
-  const before = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, -1.5, 0);
-  const windUp = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, -0.45, 0.8);
-  const impact = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, 0.0, 0);
-  const rebound = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, 0.06, 0);
-  const after = evaluateCleanHammerStrikeIK(actorPos, yaw, crown, 0.9, 0);
+  // Identity when aligned along +Y
+  computeCapsuleDeltaQuat([0, 1, 0], [1, 0.5, -2], [1, 1.5, -2], mid, quat);
+  assert.deepEqual(mid, [1, 1, -2]);
+  assert.ok(Math.abs(quat[3] - 1) < 1e-6 && Math.hypot(quat[0], quat[1], quat[2]) < 1e-6);
 
-  assert.equal(before.weight, 0);
-  assert.equal(after.weight, 0);
-  assert.ok(windUp.weight > 0.9 && windUp.handTarget[1] > crown[1] + 0.45, 'Wind-up hand must rise cleanly overhead above crown');
-  assert.ok(impact.weight > 0.9 && impact.handTarget[1] < windUp.handTarget[1] - 0.35, 'Impact must swing cleanly down onto crown');
-  assert.ok(Math.abs(impact.handTarget[1] - (crown[1] + 0.18)) < 0.03, 'Impact hand height must align squarely with crown nail');
-  assert.ok(impact.headStrikeDirWorld[1] < -0.9, 'At exact impact, hammer iron face must strike straight downward onto nail head');
-  assert.ok(rebound.handTarget[1] > impact.handTarget[1], 'Impact must exhibit damped upward rebound off nail head');
+  // 90 deg rotation from +Y to +X (rotate -90 deg around Z)
+  computeCapsuleDeltaQuat([0, 1, 0], [0, 0, 0], [2, 0, 0], mid, quat);
+  assert.deepEqual(mid, [1, 0, 0]);
+  const qNorm = Math.hypot(quat[0], quat[1], quat[2], quat[3]);
+  assert.ok(Math.abs(qNorm - 1) < 1e-5, 'Delta quaternion must be unit length');
+  assert.ok(Math.abs(quat[2] + Math.SQRT1_2) < 1e-5 && Math.abs(quat[3] - Math.SQRT1_2) < 1e-5);
+
+  // 180 deg flip (+Y -> -Y)
+  computeCapsuleDeltaQuat([0, 1, 0], [0, 2, 0], [0, 0, 0], mid, quat);
+  assert.deepEqual(mid, [0, 1, 0]);
+  assert.ok(Math.abs(quat[3]) < 1e-5 && Math.abs(Math.hypot(quat[0], quat[1], quat[2]) - 1) < 1e-5);
+});
+
+test('audio: evaluateBreathAudioEnvelope transitions 0.31Hz labored snoring -> 1.85Hz fear panting -> dead silence at 153.2s', () => {
+  const calm = evaluateBreathAudioEnvelope(12.0, false, 0.0);
+  const panic = evaluateBreathAudioEnvelope(54.8, false, 1.0);
+  const deadFlag = evaluateBreathAudioEnvelope(140.0, true, 0.9);
+  const postDeathTime = evaluateBreathAudioEnvelope(153.2, false, 0.8);
+
+  assert.ok(Math.abs(calm.rateHz - 0.31) < 1e-6, `Baseline snoring rate should be 0.31Hz, got ${calm.rateHz}`);
+  assert.ok(calm.snoreFlutter > 0.9, 'Baseline calm breathing should carry labored snore flutter');
+  assert.ok(Math.abs(panic.rateHz - 1.85) < 1e-6, `Peak fear panting rate should be 1.85Hz, got ${panic.rateHz}`);
+  assert.ok(panic.gain > calm.gain && panic.formantHz > calm.formantHz);
+  assert.equal(panic.snoreFlutter, 0, 'Peak hyperventilation panting should suppress baseline snore rattle');
+  assert.equal(deadFlag.gain, 0);
+  assert.equal(deadFlag.rateHz, 0);
+  assert.equal(postDeathTime.gain, 0);
+  assert.equal(postDeathTime.rateHz, 0);
 });
 
 

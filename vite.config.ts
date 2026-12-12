@@ -8,9 +8,19 @@ export default defineConfig(() => {
   const hasLocalNtc = fs.existsSync(
     path.resolve(__dirname, 'public/jlassets/neural/ntc_weights.json'),
   );
+  const customMocapSlots = [
+    'crawler_ritual',
+    'weird_touch_push',
+    'weird_patti_rip',
+    'finisher_gesture',
+  ];
+  const customMocapFiles = customMocapSlots.filter((name) =>
+    fs.existsSync(path.resolve(__dirname, `public/jlassets/anims/${name}.fbx`)),
+  );
   return {
     define: {
       __HAS_LOCAL_NTC__: JSON.stringify(hasLocalNtc),
+      __CUSTOM_MOCAP_FILES__: JSON.stringify(customMocapFiles),
     },
     plugins: [
       react(),
