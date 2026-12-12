@@ -1,13 +1,18 @@
 import * as THREE from 'three/webgpu';
-import { evaluateTimeline, type FilmFrameState } from './timeline';
+import { evaluateTimeline, HAMMER_STRIKES, type FilmFrameState } from './timeline';
 import type { FilmUniforms } from './shaders';
 import type { FilmWorld } from './world';
 import type { FilmCharacters } from './characters';
+import type { SpatialFilmAudio } from './audio';
+import type { FluidImpulse, HandwiredNeuralFluid } from './neural/handwiredFluid';
+import type { RadianceCascades3D } from './neural/radianceCascades3D';
 
 export interface SequencerVisualFlags {
   whiteLiminal: boolean;
   surveillance: boolean;
   stepInside: boolean;
+  neuralMix: number;
+  debugMode: 0 | 1 | 2;
 }
 
 export interface FilmSequencer {
@@ -22,18 +27,21 @@ export interface FilmSequencer {
       fromQuat: THREE.Quaternion;
       fromFov: number;
     },
+    dt?: number,
   ) => FilmFrameState;
 }
 
 /**
  * Master deterministic sequencer connecting `timeline.ts` -> `shaders.ts`, `characters.ts`,
- * `world.ts`, and optical camera choreography (including dynamic Bokeh `uFocusDistance`
- * and live crown coordinates for oxidized iron-rust spark bursts).
+ * `world.ts`, `audio.ts` telemetry, `handwiredFluid.ts`, and optical camera choreography.
  */
 export function createFilmSequencer(
   uniforms: FilmUniforms,
   world: FilmWorld,
   characters: FilmCharacters,
+  neuralFluid: HandwiredNeuralFluid,
+  rc3d: RadianceCascades3D,
+  audio: SpatialFilmAudio,
 ): FilmSequencer {
   const _targetPos = new THREE.Vector3();
   const _targetLook = new THREE.Vector3();
@@ -55,8 +63,23 @@ export function createFilmSequencer(
       fromQuat: THREE.Quaternion;
       fromFov: number;
     },
+    dt = 1 / 30,
   ): FilmFrameState => {
     const frame = evaluateTimeline(t);
+
+    // Compute live strike impulse envelope & audio/vacuum telemetry for Pixel-Net optics
+    let strikeImpulse = 0.0;
+    let activeStrikeIntensity = 0.0;
+    for (let i = 0; i < HAMMER_STRIKES.length; i++) {
+      const s = HAMMER_STRIKES[i];
+      const delta = frame.t - s.time;
+      if (delta >= 0 && delta < 0.65) {
+        const env = Math.exp(-delta * 6.5) * s.intensity;
+        if (env > strikeImpulse) strikeImpulse = env;
+        if (delta < 0.14) activeStrikeIntensity = Math.max(activeStrikeIntensity, s.intensity);
+      }
+    }
+    const telemetry = audio.getTelemetry(frame);
 
     // 1. Update TSL Shader Uniforms
     uniforms.uTime.value = frame.t;
@@ -71,6 +94,9 @@ export function createFilmSequencer(
     uniforms.uMirrorFlood.value = frame.world.mirrorFlood;
     uniforms.uScreamIntensity.value = frame.world.screamIntensity;
     uniforms.uRippleEnergy.value = frame.world.rippleEnergy;
+    uniforms.uSphereAudioEnergy.value = telemetry.sphereEnergy;
+    uniforms.uStrikeImpulse.value = strikeImpulse;
+    uniforms.uVacuumSilence.value = telemetry.vacuumSilence;
     uniforms.uBloodCenter.value.set(
       frame.justiceLady.position.x,
       0.0,
@@ -84,6 +110,9 @@ export function createFilmSequencer(
     uniforms.uCrimsonBleed.value = frame.grade.crimsonBleed;
     uniforms.uWhiteLiminal.value = flags.whiteLiminal ? 1.0 : 0.0;
     uniforms.uSurveillance.value = flags.surveillance ? 1.0 : 0.0;
+    uniforms.uNeuralMix.value = flags.neuralMix;
+    uniforms.uDebugMode.value = flags.debugMode;
+    uniforms.uGiIntensity.value = flags.neuralMix;
     uniforms.uExposure.value = frame.grade.exposure;
     uniforms.uVignette.value = frame.grade.vignette;
     uniforms.uChromaticAberration.value = frame.grade.chromaticAberration;
@@ -116,7 +145,7 @@ export function createFilmSequencer(
       camera.updateProjectionMatrix();
     }
 
-    // 3. Update Characters FIRST so World spawns impact rust/sparks at exact live JL crown coordinates!
+    // 3. Update Characters FIRST so World & Neural Fluid receive exact live bone & crown positions!
     characters.update(
       frame.justiceLady,
       frame.cultists,
@@ -124,7 +153,72 @@ export function createFilmSequencer(
       frame.t,
     );
     characters.getJusticeLadyCrownWorldPos(_crownWorldPos);
-    world.update(frame.world, frame.t, camera, flags.whiteLiminal, _crownWorldPos);
+    world.update(
+      frame.world,
+      frame.t,
+      camera,
+      flags.whiteLiminal,
+      _crownWorldPos,
+      flags.neuralMix,
+      flags.debugMode,
+    );
+
+    // 4. Gather live physical impulses & step the `handwired` Per-Pixel Neural Fluid GPU pass!
+    const impulses: FluidImpulse[] = characters.getFloorContactImpulses(frame.t);
+
+    // Periodic Act I ceiling drip splashing into left puddle at (-2.9, 1.5)
+    if (frame.world.eclipseMix < 0.85 && frame.world.waterDropPhase > 0.86) {
+      impulses.push({
+        worldX: -2.9,
+        worldZ: 1.5,
+        strength: 0.42,
+        radius: 0.36,
+      });
+    }
+
+    // Hero hammer strikes radiate a floor shockwave from beneath Justice Lady
+    if (activeStrikeIntensity > 0.01) {
+      impulses.push({
+        worldX: _crownWorldPos.x,
+        worldZ: _crownWorldPos.z,
+        strength: 0.52 * activeStrikeIntensity,
+        radius: 1.15,
+      });
+    }
+
+    // Fallen head blood emitter coordinates (tracks exact head bone once collapsed)
+    const bloodX = frame.justiceLady.dead ? _crownWorldPos.x : frame.justiceLady.position.x;
+    const bloodZ = frame.justiceLady.dead ? _crownWorldPos.z : frame.justiceLady.position.z;
+
+    neuralFluid.step(frame.t, dt, {
+      mirrorFlood: frame.world.mirrorFlood,
+      eclipseMix: frame.world.eclipseMix,
+      screamIntensity: frame.world.screamIntensity,
+      bloodOriginX: bloodX,
+      bloodOriginZ: bloodZ,
+      bloodRadius: frame.world.bloodPoolRadius,
+      impulses,
+    });
+
+    // 5. Run Real-Time 3D Voxel Radiance Cascades Multi-Bounce GI (L2 -> L1 -> L0)!
+    rc3d.update(frame.t, {
+      fluorescentK: frame.world.fluorescentK,
+      eclipseMix: frame.world.eclipseMix,
+      hallExpansion: frame.world.hallExpansion,
+      orbPosX: frame.world.eclipsePosition.x,
+      orbPosY: frame.world.eclipsePosition.y,
+      orbPosZ: frame.world.eclipsePosition.z,
+      orbGlow: frame.world.orbGlow,
+      sphereVisible: world.invisibleSphere.visible,
+      sphereAudioEnergy: telemetry.sphereEnergy,
+      bloodCenterX: bloodX,
+      bloodCenterZ: bloodZ,
+      bloodRadius: frame.world.bloodPoolRadius,
+      crimsonBleed: frame.grade.crimsonBleed,
+      whiteLiminal: flags.whiteLiminal,
+      throneVisible: world.throneGroup.visible,
+      actors: characters.getActiveActorOccluders(),
+    });
 
     return frame;
   };

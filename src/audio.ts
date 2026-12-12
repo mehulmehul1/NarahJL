@@ -33,6 +33,9 @@ export class SpatialFilmAudio {
   private dropInBuffers: Partial<Record<OptionalAudioSlot, AudioBuffer>> = {};
   private noiseBuffer: AudioBuffer | null = null;
 
+  private sphereAnalyser: AnalyserNode | null = null;
+  private analyserBins: Uint8Array<ArrayBuffer> | null = null;
+
   private muted = false;
   private initialized = false;
   private lastT = -1;
@@ -161,6 +164,12 @@ export class SpatialFilmAudio {
       }
       noiseSrc.start();
       sphereGain.connect(panner);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.78;
+      panner.connect(analyser);
+      this.sphereAnalyser = analyser;
+      this.analyserBins = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
       panner.connect(master);
       panner.connect(reverb);
       this.sphereVoiceGain = sphereGain;
@@ -228,6 +237,63 @@ export class SpatialFilmAudio {
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  /**
+   * Real-time audio telemetry driving Pixel-Net Unseen Sphere refraction and Painting 2 Eclipse
+   * dynamics. Uses live Web Audio `AnalyserNode` energy when unlocked & unmuted, with a seamless
+   * deterministic timeline synthesis fallback when paused, muted, or headless-exported.
+   */
+  public getTelemetry(frame: FilmFrameState): { sphereEnergy: number; vacuumSilence: number } {
+    // Deterministic timeline vacuum check: Final Nail triggers 2.4s suffocating vacuum silence!
+    const finalStrike = HAMMER_STRIKES[HAMMER_STRIKES.length - 1];
+    const dtFinal = finalStrike ? frame.t - finalStrike.time : -1;
+    const timelineVacuum = dtFinal >= 0 && dtFinal < 2.4 ? 1.0 : 0.0;
+    const liveVacuum =
+      this.ctx && this.ctx.currentTime < this.vacuumSilenceUntil ? 1.0 : 0.0;
+    const vacuumSilence = Math.max(timelineVacuum, liveVacuum);
+
+    if (vacuumSilence > 0.5) {
+      return { sphereEnergy: 0.0, vacuumSilence: 1.0 };
+    }
+
+    // Deterministic harmonic baseline derived from active sphere voices, strikes, and 38Hz scream
+    let strikeBurst = 0.0;
+    for (let i = 0; i < HAMMER_STRIKES.length; i++) {
+      const dt = frame.t - HAMMER_STRIKES[i].time;
+      if (dt >= 0 && dt < 0.75) {
+        strikeBurst = Math.max(strikeBurst, Math.exp(-dt * 4.2) * HAMMER_STRIKES[i].intensity);
+      }
+    }
+    const baseHum =
+      (0.24 +
+        0.12 * Math.sin(frame.t * 3.1) +
+        0.09 * Math.cos(frame.t * 5.7) +
+        frame.world.orbGlow * 0.25 +
+        frame.world.screamIntensity * 0.45 +
+        strikeBurst * 0.55) *
+      (frame.t >= 164.0 && frame.t < 177.2 ? 0.14 : 1.0);
+    const deterministicEnergy = Math.max(0, Math.min(1, baseHum));
+
+    if (
+      this.initialized &&
+      !this.muted &&
+      this.ctx &&
+      this.ctx.state === 'running' &&
+      this.sphereAnalyser &&
+      this.analyserBins
+    ) {
+      this.sphereAnalyser.getByteFrequencyData(this.analyserBins);
+      let sum = 0;
+      for (let i = 0; i < this.analyserBins.length; i++) sum += this.analyserBins[i];
+      const rms = Math.min(1, (sum / (this.analyserBins.length * 255)) * 3.8);
+      return {
+        sphereEnergy: Math.max(rms, deterministicEnergy * 0.65),
+        vacuumSilence: 0.0,
+      };
+    }
+
+    return { sphereEnergy: deterministicEnergy, vacuumSilence: 0.0 };
   }
 
   /** Synthesize metallic iron CLINK-THUD + bone-jolt sub-thud + synced Sphere voice burst! */

@@ -1,0 +1,5 @@
+# PyTorch Neural Texture Compression (NTC) Distillation Dependencies
+# Install with: pip install -r scripts/requirements-ntc.txt
+torch>=2.1.0
+Pillow>=10.0.0
+numpy>=1.24.0

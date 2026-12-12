@@ -5,7 +5,13 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const hasLocalNtc = fs.existsSync(
+    path.resolve(__dirname, 'public/jlassets/neural/ntc_weights.json'),
+  );
   return {
+    define: {
+      __HAS_LOCAL_NTC__: JSON.stringify(hasLocalNtc),
+    },
     plugins: [
       react(),
       tailwindcss(),

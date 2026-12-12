@@ -6,6 +6,27 @@ import { createFilmCharacters } from './characters';
 import { createFilmSequencer, type FilmSequencer } from './sequencer';
 import { SpatialFilmAudio } from './audio';
 import { FILM_DURATION, type FilmFrameState } from './timeline';
+import {
+  createHandwiredNeuralFluid,
+  type HandwiredNeuralFluid,
+} from './neural/handwiredFluid';
+import { TOTAL_NEURAL_MATERIAL_PARAMS } from './neural/neuralMaterials';
+import { PIXEL_NET_OPTICS_PARAM_COUNT } from './neural/pixelNetOptics';
+import { createRadianceCascades3D } from './neural/radianceCascades3D';
+
+export interface NeuralHudDiagnostics {
+  surfacePngs: number;
+  ntcLoaded: boolean;
+  ntcCompressedKb: number;
+  rcGiActive: boolean;
+  fluidResolution: number;
+  fluidParams: number;
+  materialParams: number;
+  opticsParams: number;
+  activeImpulses: number;
+  eclipseMorphPct: number;
+  whiteMorphPct: number;
+}
 
 export interface FilmHudSnapshot {
   loaded: boolean;
@@ -25,11 +46,14 @@ export interface FilmHudSnapshot {
   freeFly: boolean;
   whiteLiminal: boolean;
   surveillance: boolean;
+  neuralPbrEnabled: boolean;
+  debugMode: 0 | 1 | 2;
   letterbox: boolean;
   muted: boolean;
   exporting: boolean;
   exportProgress: number;
   assetSummary: string;
+  neural: NeuralHudDiagnostics;
 }
 
 export interface FilmController {
@@ -43,6 +67,8 @@ export interface FilmController {
   toggleFreeFly: () => void;
   toggleWhiteLiminal: () => void;
   toggleSurveillance: () => void;
+  toggleNeuralPbr: () => void;
+  cycleDebugMode: () => void;
   toggleLetterbox: () => void;
   toggleMute: () => void;
   startVideoExport: () => Promise<void>;
@@ -82,15 +108,24 @@ export async function mountJusticeLadyFilm(
     freeFly: false,
     whiteLiminal: false,
     surveillance: false,
+    neuralPbrEnabled: true,
+    neuralMix: 1.0,
+    debugMode: 0 as 0 | 1 | 2,
     letterbox: true,
     muted: false,
     exporting: false,
     exportProgress: 0,
     assetSummary: '',
+    surfacePngs: 0,
+    ntcLoaded: false,
+    ntcCompressedKb: 0,
     disposed: false,
   };
 
+  let neuralFluidRef: HandwiredNeuralFluid | null = null;
+
   const emitHud = (frame?: FilmFrameState) => {
+    const fluidDiag = neuralFluidRef?.getDiagnostics();
     onHudUpdate({
       loaded: state.loaded,
       loadProgress: state.loadProgress,
@@ -109,11 +144,26 @@ export async function mountJusticeLadyFilm(
       freeFly: state.freeFly,
       whiteLiminal: state.whiteLiminal,
       surveillance: state.surveillance,
+      neuralPbrEnabled: state.neuralPbrEnabled,
+      debugMode: state.debugMode,
       letterbox: state.letterbox,
       muted: state.muted,
       exporting: state.exporting,
       exportProgress: state.exportProgress,
       assetSummary: state.assetSummary,
+      neural: {
+        surfacePngs: state.surfacePngs,
+        ntcLoaded: state.ntcLoaded,
+        ntcCompressedKb: state.ntcCompressedKb,
+        rcGiActive: state.neuralPbrEnabled,
+        fluidResolution: fluidDiag?.resolution ?? (isSoftwareGl ? 128 : 256),
+        fluidParams: fluidDiag?.paramCount ?? 320,
+        materialParams: TOTAL_NEURAL_MATERIAL_PARAMS,
+        opticsParams: PIXEL_NET_OPTICS_PARAM_COUNT,
+        activeImpulses: fluidDiag?.activeImpulses ?? 0,
+        eclipseMorphPct: Math.round((frame?.world.eclipseMix ?? 0) * 100),
+        whiteMorphPct: state.whiteLiminal ? 100 : 0,
+      },
     });
   };
 
@@ -180,15 +230,45 @@ export async function mountJusticeLadyFilm(
     return createNoopController();
   }
 
-  state.assetSummary = `${assets.summary.loaded} assets (${assets.summary.source})`;
+  state.surfacePngs = assets.summary.surfacePngs;
+  state.ntcLoaded = assets.summary.ntcLoaded;
+  state.ntcCompressedKb = assets.summary.ntcCompressedKb;
+  state.assetSummary = assets.summary.ntcLoaded
+    ? `${assets.summary.loaded} assets · NTC ${assets.summary.ntcCompressedKb}KB (${assets.summary.source})`
+    : `${assets.summary.loaded} assets · ${assets.summary.surfacePngs} PBR PNGs (${assets.summary.source})`;
 
-  // Build shaders, world, characters, sequencer, post-processing pipeline, and 3D spatial audio
+  // Build shaders, compiled handwired neural fluid, 3D Voxel Radiance Cascades GI, world, characters, audio, and sequencer
   const uniforms = createFilmUniforms();
-  const world: FilmWorld = createFilmWorld(scene, renderer, assets, uniforms, isSoftwareGl);
-  const characters = createFilmCharacters(scene, assets, uniforms, isSoftwareGl);
-  const sequencer: FilmSequencer = createFilmSequencer(uniforms, world, characters);
-  const renderPipeline = createCinemaPostPipeline(renderer, scene, camera, uniforms, isSoftwareGl);
+  const neuralFluid = createHandwiredNeuralFluid(renderer, isSoftwareGl);
+  neuralFluidRef = neuralFluid;
+  const rc3d = createRadianceCascades3D(renderer, isSoftwareGl);
+  const world: FilmWorld = createFilmWorld(
+    scene,
+    renderer,
+    assets,
+    uniforms,
+    neuralFluid,
+    rc3d,
+    isSoftwareGl,
+  );
+  const characters = createFilmCharacters(scene, assets, uniforms, rc3d, isSoftwareGl);
   const audio = new SpatialFilmAudio();
+  const sequencer: FilmSequencer = createFilmSequencer(
+    uniforms,
+    world,
+    characters,
+    neuralFluid,
+    rc3d,
+    audio,
+  );
+  const forcePost = new URLSearchParams(window.location.search).get('forcePost') === '1';
+  const renderPipeline = createCinemaPostPipeline(
+    renderer,
+    scene,
+    camera,
+    uniforms,
+    isSoftwareGl && !forcePost,
+  );
 
   // Step-Inside camera control state (WASD + Mouse PointerLock + [V] Free-Fly Drone + [C] Return Glide)
   const keys = new Set<string>();
@@ -353,6 +433,8 @@ export async function mountJusticeLadyFilm(
     whiteLiminal: state.whiteLiminal,
     surveillance: state.surveillance,
     stepInside: state.stepInside,
+    neuralMix: state.neuralMix,
+    debugMode: state.debugMode,
   });
   emitHud(firstFrame);
 
@@ -382,6 +464,16 @@ export async function mountJusticeLadyFilm(
         }
       }
 
+      const targetNeuralMix = state.neuralPbrEnabled ? 1.0 : 0.0;
+      if (state.playing) {
+        state.neuralMix = THREE.MathUtils.damp(state.neuralMix, targetNeuralMix, 10.0, dt);
+        if (Math.abs(state.neuralMix - targetNeuralMix) < 0.002) {
+          state.neuralMix = targetNeuralMix;
+        }
+      } else {
+        state.neuralMix = targetNeuralMix;
+      }
+
       const frame = sequencer.evaluateFilmAt(
         state.time,
         camera,
@@ -389,8 +481,11 @@ export async function mountJusticeLadyFilm(
           whiteLiminal: state.whiteLiminal,
           surveillance: state.surveillance,
           stepInside: state.stepInside,
+          neuralMix: state.neuralMix,
+          debugMode: state.debugMode,
         },
         returnBlend,
+        dt,
       );
       lastEclipseMix = frame.world.eclipseMix;
 
@@ -437,6 +532,8 @@ export async function mountJusticeLadyFilm(
           whiteLiminal: state.whiteLiminal,
           surveillance: state.surveillance,
           stepInside: state.stepInside,
+          neuralMix: state.neuralMix,
+          debugMode: state.debugMode,
         });
         safeRender();
         const url = canvas.toDataURL('image/png');
@@ -479,11 +576,19 @@ export async function mountJusticeLadyFilm(
         if (state.disposed) break;
         const sampleT = startT + f / 30;
         state.time = sampleT;
-        const frame = sequencer.evaluateFilmAt(sampleT, camera, {
-          whiteLiminal: state.whiteLiminal,
-          surveillance: state.surveillance,
-          stepInside: false,
-        });
+        const frame = sequencer.evaluateFilmAt(
+          sampleT,
+          camera,
+          {
+            whiteLiminal: state.whiteLiminal,
+            surveillance: state.surveillance,
+            stepInside: false,
+            neuralMix: state.neuralPbrEnabled ? 1.0 : 0.0,
+            debugMode: 0,
+          },
+          undefined,
+          1 / 30,
+        );
         safeRender();
         state.exportProgress = (f + 1) / totalFrames;
         if (f % 5 === 0) emitHud(frame);
@@ -527,6 +632,8 @@ export async function mountJusticeLadyFilm(
         whiteLiminal: state.whiteLiminal,
         surveillance: state.surveillance,
         stepInside: state.stepInside,
+        neuralMix: state.neuralMix,
+        debugMode: state.debugMode,
       });
       safeRender();
       emitHud(frame);
@@ -573,6 +680,8 @@ export async function mountJusticeLadyFilm(
         whiteLiminal: state.whiteLiminal,
         surveillance: state.surveillance,
         stepInside: state.stepInside,
+        neuralMix: state.neuralMix,
+        debugMode: state.debugMode,
       });
       safeRender();
       emitHud(frame);
@@ -583,6 +692,38 @@ export async function mountJusticeLadyFilm(
         whiteLiminal: state.whiteLiminal,
         surveillance: state.surveillance,
         stepInside: state.stepInside,
+        neuralMix: state.neuralMix,
+        debugMode: state.debugMode,
+      });
+      safeRender();
+      emitHud(frame);
+    },
+    toggleNeuralPbr: () => {
+      state.neuralPbrEnabled = !state.neuralPbrEnabled;
+      // Instant crisp A/B snap when paused; smooth transition during live playback
+      if (!state.playing) {
+        state.neuralMix = state.neuralPbrEnabled ? 1.0 : 0.0;
+        const frame = sequencer.evaluateFilmAt(state.time, camera, {
+          whiteLiminal: state.whiteLiminal,
+          surveillance: state.surveillance,
+          stepInside: state.stepInside,
+          neuralMix: state.neuralMix,
+          debugMode: state.debugMode,
+        });
+        safeRender();
+        emitHud(frame);
+      } else {
+        emitHud();
+      }
+    },
+    cycleDebugMode: () => {
+      state.debugMode = ((state.debugMode + 1) % 3) as 0 | 1 | 2;
+      const frame = sequencer.evaluateFilmAt(state.time, camera, {
+        whiteLiminal: state.whiteLiminal,
+        surveillance: state.surveillance,
+        stepInside: state.stepInside,
+        neuralMix: state.neuralMix,
+        debugMode: state.debugMode,
       });
       safeRender();
       emitHud(frame);
@@ -610,6 +751,8 @@ export async function mountJusticeLadyFilm(
       window.removeEventListener('mousemove', onMouseMove);
       renderer.domElement.removeEventListener('click', onCanvasClick);
       audio.dispose();
+      neuralFluid.dispose();
+      rc3d.dispose();
       world.dispose();
       renderPipeline.dispose();
       renderer.dispose();
@@ -631,6 +774,8 @@ function createNoopController(): FilmController {
     toggleFreeFly: () => {},
     toggleWhiteLiminal: () => {},
     toggleSurveillance: () => {},
+    toggleNeuralPbr: () => {},
+    cycleDebugMode: () => {},
     toggleLetterbox: () => {},
     toggleMute: () => {},
     startVideoExport: async () => {},

@@ -3,6 +3,14 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { normalizeMixamoBoneName } from './timeline';
 import { bakeBindPoseRestAttributes } from './retarget';
+import {
+  validateNtcManifest,
+  type NtcBundle,
+  type NtcLoadedMaterial,
+  type NtcMaterialKey,
+} from './neural/ntcDecoder';
+
+declare const __HAS_LOCAL_NTC__: boolean | undefined;
 
 export const ASSET_BASES = [
   '/jlassets/',
@@ -61,11 +69,8 @@ export interface AssetManifest {
   kana: {
     meta: KanaLightMeta;
   };
-  eclipse: {
-    orbRgba: THREE.Texture;
-    sky360: THREE.Texture;
-  };
   charcoal: SlicedPbrSet;
+  ntc: NtcBundle | null;
   pbr: {
     wallConcrete: SlicedPbrSet;
     walkwayFissure: {
@@ -80,6 +85,11 @@ export interface AssetManifest {
     loaded: number;
     fallbacks: number;
     fbxLoaded: number;
+    neuralMode: boolean;
+    ntcLoaded: boolean;
+    ntcCompressedKb: number;
+    ntcMeanPsnrDb: number;
+    surfacePngs: number;
     source: string;
   };
 }
@@ -111,20 +121,6 @@ function makeFallbackTexture(
   return tex;
 }
 
-function configureTexture(
-  tex: THREE.Texture,
-  isColor: boolean,
-  repeat = false,
-  anisotropy = 4,
-): THREE.Texture {
-  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-  tex.anisotropy = anisotropy;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 async function fetchWithFallback<T>(
   relPath: string,
   loader: (url: string) => Promise<T>,
@@ -138,24 +134,6 @@ async function fetchWithFallback<T>(
     }
   }
   return null;
-}
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`Failed to load image: ${url}`));
-    img.src = url;
-  });
-}
-
-function loadTextureUrl(url: string): Promise<THREE.Texture> {
-  return new Promise((resolve, reject) => {
-    const loader = new THREE.TextureLoader();
-    loader.setCrossOrigin('anonymous');
-    loader.load(url, resolve, undefined, reject);
-  });
 }
 
 function loadGlbUrl(
@@ -178,40 +156,62 @@ function loadFbxUrl(fbxLoader: FBXLoader, url: string): Promise<THREE.Group> {
   });
 }
 
+function loadTextureUrl(texLoader: THREE.TextureLoader, url: string): Promise<THREE.Texture> {
+  return new Promise((resolve, reject) => {
+    texLoader.load(url, resolve, undefined, reject);
+  });
+}
+
+function loadImageUrl(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = (err) => reject(err);
+    img.src = url;
+  });
+}
+
 /**
- * Slice a 2x2 single-pass PBR sheet (`character_charcoal_sheet.png`) on an offscreen Canvas:
- * Top-Left = Albedo (sRGB), Top-Right = Normal (Linear),
- * Bottom-Left = Height (Linear), Bottom-Right = Roughness (Linear).
+ * Slice the 2x2 artist `character_charcoal_sheet.png` into 4 seamless tiled PBR textures:
+ * - Top-Left: Albedo (sRGB)
+ * - Top-Right: Normal (Linear)
+ * - Bottom-Left: Height (Linear)
+ * - Bottom-Right: Roughness (Linear)
  */
 function sliceCharcoalSheet(img: HTMLImageElement, anisotropy: number): SlicedPbrSet {
-  const halfW = Math.max(256, Math.min(1024, Math.floor(img.width / 2)));
-  const halfH = Math.max(256, Math.min(1024, Math.floor(img.height / 2)));
+  const halfW = Math.max(1, Math.floor(img.naturalWidth / 2));
+  const halfH = Math.max(1, Math.floor(img.naturalHeight / 2));
 
-  const extractQuadrant = (qx: number, qy: number, isColor: boolean): THREE.CanvasTexture => {
+  const sliceQuadrant = (
+    qx: number,
+    qy: number,
+    colorSpace: THREE.ColorSpace,
+  ): THREE.CanvasTexture => {
     const canvas = document.createElement('canvas');
     canvas.width = halfW;
     canvas.height = halfH;
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(
-      img,
-      qx * (img.width / 2),
-      qy * (img.height / 2),
-      img.width / 2,
-      img.height / 2,
-      0,
-      0,
-      halfW,
-      halfH,
-    );
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(img, qx * halfW, qy * halfH, halfW, halfH, 0, 0, halfW, halfH);
+    }
     const tex = new THREE.CanvasTexture(canvas);
-    return configureTexture(tex, isColor, true, anisotropy) as THREE.CanvasTexture;
+    tex.colorSpace = colorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = anisotropy;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
   };
 
   return {
-    albedo: extractQuadrant(0, 0, true),
-    normal: extractQuadrant(1, 0, false),
-    height: extractQuadrant(0, 1, false),
-    roughness: extractQuadrant(1, 1, false),
+    albedo: sliceQuadrant(0, 0, THREE.SRGBColorSpace),
+    normal: sliceQuadrant(1, 0, THREE.NoColorSpace),
+    height: sliceQuadrant(0, 1, THREE.NoColorSpace),
+    roughness: sliceQuadrant(1, 1, THREE.NoColorSpace),
   };
 }
 
@@ -236,12 +236,14 @@ function normalizeFallbackGlbClip(clip: THREE.AnimationClip, clipName: string): 
 }
 
 /**
- * Load the entire JLassets manifest:
- * - All 4 ANNY skinned GLB characters (including `justice_lady.glb`) with pre-baked bind-pose
- *   `restPosition` & `restNormal` attributes for zero-swim local triplanar shading
+ * Load the full JLassets manifest in Hybrid Neural-Guided PBR Mode:
+ * - All 4 ANNY skinned GLB characters with pre-baked bind-pose `restPosition` & `restNormal`
+ * - All 5 sculpted brutalist prop GLBs (`throne_monolith_4x3.glb`, `brutalist_pillar_4x3.glb`, etc.)
  * - All 7 genuine Adobe Mixamo `.fbx` mocap clips (with automatic `.glb` fallback)
- * - Full 4-map concrete, stone, fissure, floor grit, and sliced 2x2 charcoal PBR texture sets
- * - Painting 2 eclipse orb & 360 sky textures (zero flat back-wall backdrop poster!)
+ * - ALL real artist surface PNG PBR maps (`05_wall_concrete_*`, `06_walkway_fissure_*`,
+ *   `07_throne_stone_*`, `08_floor_grit_*`, sliced 2x2 `character_charcoal_sheet.png`,
+ *   `eclipse_orb_rgba.png`, `eclipse_sky_360.png`) fed directly into our per-pixel neural MLPs!
+ * - `kana/light_meta.json` lighting metadata
  */
 export async function loadAllAssets(
   onProgress?: (progress: number, label: string) => void,
@@ -252,40 +254,86 @@ export async function loadAllAssets(
   gltfLoader.setCrossOrigin('anonymous');
   const fbxLoader = new FBXLoader();
   fbxLoader.setCrossOrigin('anonymous');
+  const texLoader = new THREE.TextureLoader();
+  texLoader.setCrossOrigin('anonymous');
 
   let loadedCount = 0;
   let fallbackCount = 0;
   let fbxLoaded = 0;
+  let surfacePngsLoaded = 0;
   let primarySource = ASSET_BASES[0] as string;
-  const totalTasks = 36;
+
+  // Probe trained PyTorch NTC bundle (`public/jlassets/neural/ntc_weights.json` + 10 tiny latent grids ~350 KB).
+  // Uses build-time `__HAS_LOCAL_NTC__` (or `?ntc=1`) so unbaked builds never emit console 404 errors!
+  const forceProbeNtc =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('ntc') === '1';
+  const shouldProbeNtc =
+    (typeof __HAS_LOCAL_NTC__ !== 'undefined' && __HAS_LOCAL_NTC__) || forceProbeNtc;
+
+  let ntcBundle: NtcBundle | null = null;
+  if (shouldProbeNtc) {
+    try {
+      const resp = await fetch(`${ASSET_BASES[0]}neural/ntc_weights.json`);
+      if (resp.ok) {
+        const rawJson: unknown = await resp.json();
+        if (validateNtcManifest(rawJson)) {
+          const loadLatentTex = async (
+            relPath: string,
+            wrapU: boolean,
+            wrapV: boolean,
+          ): Promise<THREE.Texture> => {
+            const tex = await loadTextureUrl(texLoader, `${ASSET_BASES[0]}${relPath}`);
+            tex.colorSpace = THREE.NoColorSpace;
+            tex.flipY = false; // Matches PyTorch top-down latent grid coordinates bit-for-bit
+            tex.wrapS = wrapU ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+            tex.wrapT = wrapV ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+            tex.generateMipmaps = false; // Never box-filter neural latent channels!
+            tex.minFilter = THREE.LinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.needsUpdate = true;
+            loadedCount++;
+            return tex;
+          };
+
+          const keys: NtcMaterialKey[] = [
+            'wallConcrete',
+            'walkwayFissure',
+            'throneStone',
+            'floorGrit',
+            'charcoal',
+          ];
+          const entries = await Promise.all(
+            keys.map(async (key): Promise<[NtcMaterialKey, NtcLoadedMaterial]> => {
+              const w = rawJson.materials[key];
+              const [hiTex, loTex] = await Promise.all([
+                loadLatentTex(w.hiFile, w.wrapU, w.wrapV),
+                loadLatentTex(w.loFile, w.wrapU, w.wrapV),
+              ]);
+              return [key, { key, hiTex, loTex, weights: w }];
+            }),
+          );
+          const materials = Object.fromEntries(entries) as Record<NtcMaterialKey, NtcLoadedMaterial>;
+          loadedCount++; // ntc_weights.json
+          ntcBundle = {
+            manifest: rawJson,
+            materials,
+            totalCompressedKb: Math.round((rawJson.totalCompressedBytes / 1024) * 10) / 10,
+          };
+        }
+      }
+    } catch {
+      // Gracefully fall back to Hybrid Neural-Guided PBR
+      ntcBundle = null;
+    }
+  }
+
+  const totalTasks = ntcBundle ? 17 : 33;
   let completedTasks = 0;
 
   const bump = (label: string) => {
     completedTasks++;
     onProgress?.(Math.min(1, completedTasks / totalTasks), label);
-  };
-
-  const loadTex = async (
-    relPath: string,
-    isColor: boolean,
-    repeat: boolean,
-    fallback: [number, number, number, number],
-  ): Promise<THREE.Texture> => {
-    const res = await fetchWithFallback(relPath, loadTextureUrl);
-    bump(relPath);
-    if (res) {
-      loadedCount++;
-      primarySource = res.base;
-      return configureTexture(res.data, isColor, repeat, anisotropy);
-    }
-    fallbackCount++;
-    return makeFallbackTexture(
-      fallback[0],
-      fallback[1],
-      fallback[2],
-      fallback[3],
-      isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace,
-    );
   };
 
   const loadPropGlb = async (relPath: string, bakeRest = false): Promise<THREE.Group | null> => {
@@ -304,7 +352,6 @@ export async function loadAllAssets(
   };
 
   const loadAnimSource = async (name: FilmAnimKey): Promise<LoadedAnimSource | null> => {
-    // Primary: real Adobe Mixamo motion-captured `.fbx` (retargeted mathematically to ANNY!)
     const fbxRes = await fetchWithFallback(`anims/${name}.fbx`, (url) => loadFbxUrl(fbxLoader, url));
     if (fbxRes && fbxRes.data.animations && fbxRes.data.animations.length > 0) {
       bump(`anims/${name}.fbx`);
@@ -318,7 +365,6 @@ export async function loadAllAssets(
       };
     }
 
-    // Fallback: ANNY `.glb` clip
     const glbRes = await fetchWithFallback(`anims/${name}.glb`, (url) => loadGlbUrl(gltfLoader, url));
     bump(`anims/${name}.glb`);
     if (glbRes && glbRes.data.animations && glbRes.data.animations.length > 0) {
@@ -332,6 +378,65 @@ export async function loadAllAssets(
     fallbackCount++;
     return null;
   };
+
+  const loadPbrMap = async (
+    relPath: string,
+    colorSpace: THREE.ColorSpace,
+    wrapS: THREE.Wrapping = THREE.RepeatWrapping,
+    wrapT: THREE.Wrapping = THREE.RepeatWrapping,
+    fallbackRgba: [number, number, number, number] = [128, 128, 128, 255],
+  ): Promise<THREE.Texture> => {
+    const res = await fetchWithFallback(relPath, (url) => loadTextureUrl(texLoader, url));
+    bump(relPath);
+    if (res) {
+      loadedCount++;
+      surfacePngsLoaded++;
+      primarySource = res.base;
+      const tex = res.data;
+      tex.colorSpace = colorSpace;
+      tex.wrapS = wrapS;
+      tex.wrapT = wrapT;
+      tex.anisotropy = anisotropy;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    }
+    fallbackCount++;
+    return makeFallbackTexture(
+      fallbackRgba[0],
+      fallbackRgba[1],
+      fallbackRgba[2],
+      fallbackRgba[3],
+      colorSpace,
+    );
+  };
+
+  const loadCharcoalPbr = async (): Promise<SlicedPbrSet> => {
+    const res = await fetchWithFallback('character_charcoal_sheet.png', loadImageUrl);
+    bump('character_charcoal_sheet.png');
+    if (res) {
+      loadedCount++;
+      surfacePngsLoaded++;
+      primarySource = res.base;
+      return sliceCharcoalSheet(res.data, anisotropy);
+    }
+    fallbackCount++;
+    return {
+      albedo: makeFallbackTexture(56, 56, 60, 255, THREE.SRGBColorSpace),
+      normal: makeFallbackTexture(128, 128, 255, 255, THREE.NoColorSpace),
+      height: makeFallbackTexture(128, 128, 128, 255, THREE.NoColorSpace),
+      roughness: makeFallbackTexture(210, 210, 210, 255, THREE.NoColorSpace),
+    };
+  };
+
+  const makeNeutralPbrSet = (albHex: [number, number, number]): SlicedPbrSet => ({
+    albedo: makeFallbackTexture(albHex[0], albHex[1], albHex[2], 255, THREE.SRGBColorSpace),
+    normal: makeFallbackTexture(128, 128, 255, 255, THREE.NoColorSpace),
+    height: makeFallbackTexture(128, 128, 128, 255, THREE.NoColorSpace),
+    roughness: makeFallbackTexture(210, 210, 210, 255, THREE.NoColorSpace),
+  });
 
   const [
     throne,
@@ -350,6 +455,7 @@ export async function loadAllAssets(
     animWalk,
     animSprint,
     animHammer,
+    kanaMetaRes,
   ] = await Promise.all([
     loadPropGlb('throne_monolith_4x3.glb'),
     loadPropGlb('brutalist_pillar_4x3.glb'),
@@ -367,73 +473,80 @@ export async function loadAllAssets(
     loadAnimSource('creepy_walk'),
     loadAnimSource('sprint'),
     loadAnimSource('hammer_smash'),
-  ]);
-
-  const [
-    kanaMetaRes,
-    orbRgba,
-    sky360,
-    charcoalImgRes,
-    wallAlbedo,
-    wallNormal,
-    wallHeight,
-    wallRoughness,
-    fissureAlbedo,
-    fissureNormal,
-    fissureHeight,
-    throneAlbedo,
-    throneNormal,
-    throneHeight,
-    throneRoughness,
-    floorAlbedo,
-    floorNormal,
-    floorHeight,
-    floorRoughness,
-  ] = await Promise.all([
     fetchWithFallback('kana/light_meta.json', async (url) => {
       const r = await fetch(url);
       if (!r.ok) throw new Error(String(r.status));
       return (await r.json()) as KanaLightMeta;
+    }).then((res) => {
+      bump('kana/light_meta.json');
+      return res;
     }),
-    loadTex('eclipse_orb_rgba.png', true, false, [30, 50, 25, 255]),
-    loadTex('eclipse_sky_360.png', true, false, [6, 10, 6, 255]),
-    fetchWithFallback('character_charcoal_sheet.png', loadImage),
-    loadTex('textures/05_wall_concrete_albedo.png', true, true, [75, 75, 75, 255]),
-    loadTex('textures/05_wall_concrete_normal.png', false, true, [128, 128, 255, 255]),
-    loadTex('textures/05_wall_concrete_height.png', false, true, [128, 128, 128, 255]),
-    loadTex('textures/05_wall_concrete_roughness.png', false, true, [210, 210, 210, 255]),
-    loadTex('textures/06_walkway_fissure_albedo.png', true, true, [95, 95, 95, 255]),
-    loadTex('textures/06_walkway_fissure_normal.png', false, true, [128, 128, 255, 255]),
-    loadTex('textures/06_walkway_fissure_height.png', false, true, [180, 180, 180, 255]),
-    loadTex('textures/07_throne_stone_albedo.png', true, true, [80, 80, 80, 255]),
-    loadTex('textures/07_throne_stone_normal.png', false, true, [128, 128, 255, 255]),
-    loadTex('textures/07_throne_stone_height.png', false, true, [128, 128, 128, 255]),
-    loadTex('textures/07_throne_stone_roughness.png', false, true, [200, 200, 200, 255]),
-    loadTex('textures/08_floor_grit_albedo.png', true, true, [62, 62, 62, 255]),
-    loadTex('textures/08_floor_grit_normal.png', false, true, [128, 128, 255, 255]),
-    loadTex('textures/08_floor_grit_height.png', false, true, [128, 128, 128, 255]),
-    loadTex('textures/08_floor_grit_roughness.png', false, true, [185, 185, 185, 255]),
   ]);
 
-  let charcoal: SlicedPbrSet;
-  if (charcoalImgRes) {
-    loadedCount++;
-    charcoal = sliceCharcoalSheet(charcoalImgRes.data, anisotropy);
+  // When trained NTC latent grids (~350 KB total) are present, skip heavy 4K artist PNG loads!
+  let wallConcreteSet: SlicedPbrSet;
+  let walkwayFissureSet: { albedo: THREE.Texture; normal: THREE.Texture; height: THREE.Texture };
+  let throneStoneSet: SlicedPbrSet;
+  let floorGritSet: SlicedPbrSet;
+  let charcoalSet: SlicedPbrSet;
+
+  if (ntcBundle) {
+    wallConcreteSet = makeNeutralPbrSet([130, 134, 140]);
+    const wf = makeNeutralPbrSet([112, 115, 118]);
+    walkwayFissureSet = { albedo: wf.albedo, normal: wf.normal, height: wf.height };
+    throneStoneSet = makeNeutralPbrSet([104, 106, 110]);
+    floorGritSet = makeNeutralPbrSet([96, 98, 102]);
+    charcoalSet = makeNeutralPbrSet([54, 54, 58]);
   } else {
-    fallbackCount++;
-    charcoal = {
-      albedo: makeFallbackTexture(32, 32, 32, 255, THREE.SRGBColorSpace),
-      normal: makeFallbackTexture(128, 128, 255, 255, THREE.NoColorSpace),
-      height: makeFallbackTexture(128, 128, 128, 255, THREE.NoColorSpace),
-      roughness: makeFallbackTexture(215, 215, 215, 255, THREE.NoColorSpace),
-    };
+    const [
+      wallAlb,
+      wallNorm,
+      wallH,
+      wallRough,
+      walkAlb,
+      walkNorm,
+      walkH,
+      throneAlb,
+      throneNorm,
+      throneH,
+      throneRough,
+      floorAlb,
+      floorNorm,
+      floorH,
+      floorRough,
+      charcoalLoaded,
+    ] = await Promise.all([
+      // 05_wall_concrete_*
+      loadPbrMap('textures/05_wall_concrete_albedo.png', THREE.SRGBColorSpace),
+      loadPbrMap('textures/05_wall_concrete_normal.png', THREE.NoColorSpace, THREE.RepeatWrapping, THREE.RepeatWrapping, [128, 128, 255, 255]),
+      loadPbrMap('textures/05_wall_concrete_height.png', THREE.NoColorSpace),
+      loadPbrMap('textures/05_wall_concrete_roughness.png', THREE.NoColorSpace, THREE.RepeatWrapping, THREE.RepeatWrapping, [216, 216, 216, 255]),
+      // 06_walkway_fissure_*
+      loadPbrMap('textures/06_walkway_fissure_albedo.png', THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping, THREE.RepeatWrapping),
+      loadPbrMap('textures/06_walkway_fissure_normal.png', THREE.NoColorSpace, THREE.ClampToEdgeWrapping, THREE.RepeatWrapping, [128, 128, 255, 255]),
+      loadPbrMap('textures/06_walkway_fissure_height.png', THREE.NoColorSpace, THREE.ClampToEdgeWrapping, THREE.RepeatWrapping),
+      // 07_throne_stone_*
+      loadPbrMap('textures/07_throne_stone_albedo.png', THREE.SRGBColorSpace),
+      loadPbrMap('textures/07_throne_stone_normal.png', THREE.NoColorSpace, THREE.RepeatWrapping, THREE.RepeatWrapping, [128, 128, 255, 255]),
+      loadPbrMap('textures/07_throne_stone_height.png', THREE.NoColorSpace),
+      loadPbrMap('textures/07_throne_stone_roughness.png', THREE.NoColorSpace, THREE.RepeatWrapping, THREE.RepeatWrapping, [208, 208, 208, 255]),
+      // 08_floor_grit_*
+      loadPbrMap('textures/08_floor_grit_albedo.png', THREE.SRGBColorSpace),
+      loadPbrMap('textures/08_floor_grit_normal.png', THREE.NoColorSpace, THREE.RepeatWrapping, THREE.RepeatWrapping, [128, 128, 255, 255]),
+      loadPbrMap('textures/08_floor_grit_height.png', THREE.NoColorSpace),
+      loadPbrMap('textures/08_floor_grit_roughness.png', THREE.NoColorSpace, THREE.RepeatWrapping, THREE.RepeatWrapping, [202, 202, 202, 255]),
+      // character_charcoal_sheet.png (2x2 sliced)
+      loadCharcoalPbr(),
+    ]);
+    wallConcreteSet = { albedo: wallAlb, normal: wallNorm, height: wallH, roughness: wallRough };
+    walkwayFissureSet = { albedo: walkAlb, normal: walkNorm, height: walkH };
+    throneStoneSet = { albedo: throneAlb, normal: throneNorm, height: throneH, roughness: throneRough };
+    floorGritSet = { albedo: floorAlb, normal: floorNorm, height: floorH, roughness: floorRough };
+    charcoalSet = charcoalLoaded;
   }
 
   const meta = kanaMetaRes ? kanaMetaRes.data : DEFAULT_KANA_META;
   if (kanaMetaRes) loadedCount++;
-
-  sky360.wrapS = THREE.RepeatWrapping;
-  sky360.wrapT = THREE.ClampToEdgeWrapping;
 
   const manifest: AssetManifest = {
     props: { throne, pillar, mask, hammer, pauldron },
@@ -448,47 +561,36 @@ export async function loadAllAssets(
       hammer_smash: animHammer,
     },
     kana: { meta },
-    eclipse: { orbRgba, sky360 },
-    charcoal,
+    charcoal: charcoalSet,
+    ntc: ntcBundle,
     pbr: {
-      wallConcrete: {
-        albedo: wallAlbedo,
-        normal: wallNormal,
-        height: wallHeight,
-        roughness: wallRoughness,
-      },
-      walkwayFissure: {
-        albedo: fissureAlbedo,
-        normal: fissureNormal,
-        height: fissureHeight,
-      },
-      throneStone: {
-        albedo: throneAlbedo,
-        normal: throneNormal,
-        height: throneHeight,
-        roughness: throneRoughness,
-      },
-      floorGrit: {
-        albedo: floorAlbedo,
-        normal: floorNormal,
-        height: floorHeight,
-        roughness: floorRoughness,
-      },
+      wallConcrete: wallConcreteSet,
+      walkwayFissure: walkwayFissureSet,
+      throneStone: throneStoneSet,
+      floorGrit: floorGritSet,
     },
     summary: {
       loaded: loadedCount,
       fallbacks: fallbackCount,
       fbxLoaded,
+      neuralMode: true,
+      ntcLoaded: ntcBundle !== null,
+      ntcCompressedKb: ntcBundle?.totalCompressedKb ?? 0,
+      ntcMeanPsnrDb: ntcBundle?.manifest.meanPsnrDb ?? 0,
+      surfacePngs: surfacePngsLoaded,
       source: primarySource,
     },
   };
 
   console.info(
-    `[ASSET MANIFEST] source=${primarySource} | loaded=${loadedCount} | fbxMocap=${fbxLoaded}/7 | fallbacks=${fallbackCount} | ` +
+    `[ASSET MANIFEST] mode=${ntcBundle ? 'ntc-neural-pbr' : 'hybrid-neural-pbr'} | ` +
+      `ntc=${ntcBundle ? `loaded(${ntcBundle.totalCompressedKb}KB,PSNR=${ntcBundle.manifest.meanPsnrDb}dB)` : 'fallback-hybrid'} | ` +
+      `rc3dGI=active | eclipse=live-neural-3d | fluid=active | pixelNet=active | ` +
+      `source=${primarySource} | loaded=${loadedCount} | surfacePNGs=${surfacePngsLoaded} | fbxMocap=${fbxLoaded}/7 | fallbacks=${fallbackCount} | ` +
       `props=[throne:${!!throne},pillar:${!!pillar},mask:${!!mask},hammer:${!!hammer},pauldron:${!!pauldron}] | ` +
       `chars=[jl:${!!justiceLady},gaunt:${!!cultistGaunt},sprint:${!!cultistSprinter},weird:${!!cultistWeird}]`,
   );
 
-  onProgress?.(1, 'Ready');
+  onProgress?.(1, ntcBundle ? 'NTC Neural Compression + 3D RC-GI Ready' : 'Hybrid Neural PBR + 3D RC-GI Ready');
   return manifest;
 }

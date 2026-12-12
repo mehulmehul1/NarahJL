@@ -1,11 +1,17 @@
 import * as THREE from 'three/webgpu';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import type { AssetManifest, FilmAnimKey, LoadedAnimSource } from './assets';
+import type { FilmUniforms } from './shaders';
 import {
-  type FilmUniforms,
-  createSkinnedTriplanarCharcoalMaterial,
-  createSkinnedSaariMaterial,
-} from './shaders';
+  createHybridSkinnedCharcoalMaterial,
+  createHybridSkinnedSaariMaterial,
+  createNeuralForgedIronMaterial,
+  createNeuralBlackPattiMaterial,
+  createNeuralWetTearMaterial,
+  createNeuralSplinteredWoodMaterial,
+} from './neural/neuralMaterials';
+import type { FluidImpulse } from './neural/handwiredFluid';
+import type { RadianceCascades3D, RcActorOccluder } from './neural/radianceCascades3D';
 import {
   extractSkeletonBindMap,
   retargetMixamoClipToAnny,
@@ -37,6 +43,8 @@ export interface FilmCharacters {
   cultists: Record<CultistState['id'], RiggedActor>;
   portalSilhouettes: RiggedActor[];
   getJusticeLadyCrownWorldPos: (out: THREE.Vector3) => THREE.Vector3;
+  getFloorContactImpulses: (t: number) => FluidImpulse[];
+  getActiveActorOccluders: () => RcActorOccluder[];
   update: (
     jlState: JusticeLadyState,
     cultStates: Record<CultistState['id'], CultistState>,
@@ -522,14 +530,9 @@ function attachNailedKadas(
   }
 }
 
-/** Splintered broken wooden stick fused to the Weird One's right hand. */
-function buildBrokenWoodenStick(): THREE.Group {
+/** Splintered broken wooden stick fused to the Weird One's right hand (zero-PNG neural wood). */
+function buildBrokenWoodenStick(woodMat: THREE.Material): THREE.Group {
   const g = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({
-    color: 0x3a2d22,
-    roughness: 0.92,
-    metalness: 0.04,
-  });
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.48, 7), woodMat);
   shaft.position.y = 0.2;
   g.add(shaft);
@@ -621,51 +624,60 @@ export function createFilmCharacters(
   scene: THREE.Scene,
   assets: AssetManifest,
   uniforms: FilmUniforms,
+  rc3d: RadianceCascades3D,
   isSoftwareGl: boolean,
 ): FilmCharacters {
   const nailGeo = createForgedNailGeometry();
+  const ntcCharcoal = assets.ntc?.materials.charcoal;
 
-  // Zero-swim bind-pose local triplanar materials (Refinement #1)
-  const jlSkinMat = createSkinnedTriplanarCharcoalMaterial(assets, uniforms, {
+  // NTC / Hybrid Neural-Guided Bind-Pose PBR + 3D RC-GI Materials (zero texture swim!)
+  const jlSkinMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
     tintHex: 0x262629,
-    tileScale: 2.9,
     rimStrength: 0.36,
     sheenRoughness: 0.80,
+    ntcMat: ntcCharcoal,
+    rc3d,
   });
-  const jlSaariMat = createSkinnedSaariMaterial(assets, uniforms);
-  const cultCharcoalMat = createSkinnedTriplanarCharcoalMaterial(assets, uniforms, {
+  const jlSaariMat = createHybridSkinnedSaariMaterial(
+    assets.charcoal,
+    uniforms,
+    rc3d,
+    ntcCharcoal,
+  );
+  const cultCharcoalMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
     tintHex: 0x222326,
-    tileScale: 2.6,
     rimStrength: 0.32,
     sheenRoughness: 0.86,
+    ntcMat: ntcCharcoal,
+    rc3d,
   });
-  const silhouetteMat = createSkinnedTriplanarCharcoalMaterial(assets, uniforms, {
+  const silhouetteMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
     tintHex: 0x0c0d0f,
-    tileScale: 2.4,
     rimStrength: 0.22,
     sheenRoughness: 0.94,
+    ntcMat: ntcCharcoal,
+    rc3d,
   });
 
-  const forgedIronMat = new THREE.MeshStandardMaterial({
-    color: 0x4a423d,
-    roughness: 0.38,
-    metalness: 0.88,
+  const forgedIronMat = createNeuralForgedIronMaterial({
+    baseHex: 0x4c443e,
+    rustTintHex: 0x3b241a,
+    metalness: 0.86,
+    bumpScale: 0.028,
+    uniforms,
+    rc3d,
   });
-
-  const pattiMat = new THREE.MeshStandardMaterial({
-    color: 0x070709,
-    roughness: 0.92,
-    metalness: 0.02,
-    side: THREE.DoubleSide,
+  const propDarkIronMat = createNeuralForgedIronMaterial({
+    baseHex: 0x2c2928,
+    rustTintHex: 0x281b15,
+    metalness: 0.68,
+    bumpScale: 0.032,
+    uniforms,
+    rc3d,
   });
-
-  const tearMat = new THREE.MeshStandardMaterial({
-    color: 0xe6f0f8,
-    roughness: 0.03,
-    metalness: 0.22,
-    transparent: true,
-    opacity: 0.92,
-  });
+  const pattiMat = createNeuralBlackPattiMaterial(uniforms, rc3d);
+  const tearMat = createNeuralWetTearMaterial(uniforms);
+  const woodMat = createNeuralSplinteredWoodMaterial(uniforms, rc3d);
 
   // ============================================================================
   // 1. ANNY JUSTICE LADY (`justice_lady.glb`) + CLONED-WEIGHT SKINNED SAARI + TRAIN
@@ -794,16 +806,25 @@ export function createFilmCharacters(
     };
   };
 
+  const applyPropMaterial = (obj: THREE.Object3D, mat: THREE.Material) => {
+    obj.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        (child as THREE.Mesh).material = mat;
+      }
+    });
+  };
+
   const attachCultistGear = (actor: RiggedActor, brokenHammer: boolean) => {
     const headBone = actor.bones['Head'];
     if (headBone) {
       if (assets.props.mask) {
         const m = assets.props.mask.clone(true);
+        applyPropMaterial(m, propDarkIronMat);
         m.scale.setScalar(0.25);
         m.position.set(0, -0.04, 0.045);
         headBone.add(m);
       } else {
-        const m = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 8), cultCharcoalMat);
+        const m = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 8), propDarkIronMat);
         m.rotation.x = Math.PI;
         m.position.set(0, 0.05, 0.05);
         headBone.add(m);
@@ -815,6 +836,7 @@ export function createFilmCharacters(
       if (!b) continue;
       if (assets.props.pauldron) {
         const p = assets.props.pauldron.clone(true);
+        applyPropMaterial(p, propDarkIronMat);
         p.scale.setScalar(0.21);
         p.position.set(side === 'LeftShoulder' ? 0.04 : -0.04, 0.08, -0.06);
         b.add(p);
@@ -853,12 +875,13 @@ export function createFilmCharacters(
     const rHand = actor.bones['RightHand'];
     if (rHand) {
       if (brokenHammer) {
-        const stick = buildBrokenWoodenStick();
+        const stick = buildBrokenWoodenStick(woodMat);
         stick.rotation.set(Math.PI * 0.45, 0, 0);
         stick.position.set(0, 0.07, -0.06);
         rHand.add(stick);
       } else if (assets.props.hammer) {
         const h = assets.props.hammer.clone(true);
+        applyPropMaterial(h, forgedIronMat);
         h.scale.setScalar(0.56);
         h.rotation.set(Math.PI * 0.48, 0, 0);
         h.position.set(0, 0.07, -0.08);
@@ -1320,11 +1343,166 @@ export function createFilmCharacters(
     }
   };
 
+  // Track previous-frame foot/hand world positions & collect live neural fluid impulses
+  const prevJointPos = new Map<string, THREE.Vector3>();
+  const _jointPos = new THREE.Vector3();
+  const activeNailImpulses: FluidImpulse[] = [];
+
+  const getFloorContactImpulses = (t: number): FluidImpulse[] => {
+    const out: FluidImpulse[] = [];
+
+    const sampleActorContacts = (keyPrefix: string, actor: RiggedActor, strengthScale: number) => {
+      if (!actor.root.visible) return;
+      actor.root.updateMatrixWorld(true);
+      for (const boneName of ['LeftFoot', 'RightFoot', 'LeftHand', 'RightHand'] as const) {
+        const b = actor.bones[boneName];
+        if (!b) continue;
+        b.getWorldPosition(_jointPos);
+        const key = `${keyPrefix}:${boneName}`;
+        const prev = prevJointPos.get(key);
+        if (_jointPos.y < 0.24) {
+          let speed = 0.25;
+          if (prev) {
+            const dx = _jointPos.x - prev.x;
+            const dz = _jointPos.z - prev.z;
+            speed = Math.min(1.0, Math.hypot(dx, dz) * 14.0);
+          }
+          if (speed > 0.04 || boneName.endsWith('Foot')) {
+            out.push({
+              worldX: _jointPos.x,
+              worldZ: _jointPos.z,
+              strength: (0.14 + speed * 0.26) * strengthScale,
+              radius: boneName.endsWith('Hand') ? 0.32 : 0.42,
+              bloodSwirl: keyPrefix === 'finisher' ? 0.85 : 0.35,
+            });
+          }
+        }
+        if (!prev) {
+          prevJointPos.set(key, _jointPos.clone());
+        } else {
+          prev.copy(_jointPos);
+        }
+      }
+    };
+
+    // Sample Justice Lady footsteps while walking/collapsing
+    if (t >= 115.0) {
+      sampleActorContacts('jl', justiceLady, 1.0);
+    }
+
+    // Sample all visible cultists (crawling palms, walking boots, sprinting boots, Finisher's boots)
+    (Object.keys(cultists) as CultistState['id'][]).forEach((id) => {
+      sampleActorContacts(id, cultists[id], id === 'sprinter' || id === 'finisher' ? 1.2 : 0.9);
+    });
+
+    // Include falling nail bounce splashes (Shot 06 Weird One + Shot 08 Justice Lady crown nails)
+    for (let i = 0; i < activeNailImpulses.length; i++) {
+      out.push(activeNailImpulses[i]);
+    }
+
+    return out;
+  };
+
+  const originalUpdate = update;
+  const wrappedUpdate: FilmCharacters['update'] = (
+    jlState,
+    cultStates,
+    portalSilhouettesProgress,
+    t,
+  ) => {
+    originalUpdate(jlState, cultStates, portalSilhouettesProgress, t);
+
+    // Record exact falling-nail water splash impacts for this timestamp
+    activeNailImpulses.length = 0;
+    if (jlState.nailsCascading > 0.01) {
+      crownAnchor.getWorldPosition(_headWorldPos);
+      for (let i = 0; i < cascadeCount; i++) {
+        const dropStart = 118.4 + (i / cascadeCount) * 7.5;
+        const dt = t - dropStart;
+        if (dt >= 0.48 && dt <= 0.68) {
+          const ang = i * 2.3999;
+          const rad = 0.24 + (i % 7) * 0.12;
+          activeNailImpulses.push({
+            worldX: _headWorldPos.x + Math.cos(ang) * rad * Math.min(1.6, dt * 1.1),
+            worldZ: _headWorldPos.z + Math.sin(ang) * rad * Math.min(1.6, dt * 1.1),
+            strength: 0.24,
+            radius: 0.26,
+          });
+        }
+      }
+    }
+    if (t >= 83.0 && t <= 104.0 && cultStates.weird.visible) {
+      for (let i = 0; i < weirdDropCount; i++) {
+        const dropT = 83.5 + (i / weirdDropCount) * 9.5;
+        const dt = t - dropT;
+        if (dt >= 0.42 && dt <= 0.62) {
+          const frac = i / weirdDropCount;
+          activeNailImpulses.push({
+            worldX: THREE.MathUtils.lerp(-4.0, 0.25, frac) + Math.sin(i * 5.2) * 0.22,
+            worldZ: THREE.MathUtils.lerp(-8.4, -1.1, frac) + Math.cos(i * 4.3) * 0.22,
+            strength: 0.22,
+            radius: 0.24,
+          });
+        }
+      }
+    }
+  };
+
+  const _occluderPos = new THREE.Vector3();
+  const occluderOrder: CultistState['id'][] = [
+    'finisher',
+    'weird',
+    'crawler',
+    'walker',
+    'sprinter',
+    'relentlessA',
+    'relentlessB',
+    'witness',
+  ];
+
+  const getActiveActorOccluders = (): RcActorOccluder[] => {
+    const out: RcActorOccluder[] = [];
+    // Slot 0: Justice Lady torso/hips occluder
+    const jlCenterBone = justiceLady.bones['Spine'] ?? justiceLady.bones['Hips'];
+    if (jlCenterBone) {
+      jlCenterBone.getWorldPosition(_occluderPos);
+      out.push({ x: _occluderPos.x, y: Math.max(0.45, _occluderPos.y), z: _occluderPos.z, radius: 0.62 });
+    } else {
+      out.push({
+        x: justiceLady.root.position.x,
+        y: Math.max(0.45, justiceLady.root.position.y + 0.9),
+        z: justiceLady.root.position.z,
+        radius: 0.62,
+      });
+    }
+
+    // Up to 5 active foreground hammering cultist occluders
+    for (let i = 0; i < occluderOrder.length && out.length < 6; i++) {
+      const actor = cultists[occluderOrder[i]];
+      if (!actor.root.visible) continue;
+      const b = actor.bones['Spine'] ?? actor.bones['Hips'];
+      if (b) {
+        b.getWorldPosition(_occluderPos);
+        out.push({ x: _occluderPos.x, y: Math.max(0.4, _occluderPos.y), z: _occluderPos.z, radius: 0.54 });
+      } else {
+        out.push({
+          x: actor.root.position.x,
+          y: Math.max(0.4, actor.root.position.y + 1.0),
+          z: actor.root.position.z,
+          radius: 0.54,
+        });
+      }
+    }
+    return out;
+  };
+
   return {
     justiceLady,
     cultists,
     portalSilhouettes,
     getJusticeLadyCrownWorldPos,
-    update,
+    getFloorContactImpulses,
+    getActiveActorOccluders,
+    update: wrappedUpdate,
   };
 }

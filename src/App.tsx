@@ -35,11 +35,26 @@ const INITIAL_HUD: FilmHudSnapshot = {
   freeFly: false,
   whiteLiminal: false,
   surveillance: false,
+  neuralPbrEnabled: true,
+  debugMode: 0,
   letterbox: true,
   muted: false,
   exporting: false,
   exportProgress: 0,
   assetSummary: '',
+  neural: {
+    surfacePngs: 16,
+    ntcLoaded: false,
+    ntcCompressedKb: 0,
+    rcGiActive: true,
+    fluidResolution: 256,
+    fluidParams: 320,
+    materialParams: 800,
+    opticsParams: 140,
+    activeImpulses: 0,
+    eclipseMorphPct: 0,
+    whiteMorphPct: 0,
+  },
 };
 
 export default function App() {
@@ -141,6 +156,10 @@ export default function App() {
         });
       } else if (e.code === 'KeyM') {
         ctrl.toggleMute();
+      } else if (e.code === 'KeyN') {
+        ctrl.toggleNeuralPbr();
+      } else if (e.code === 'KeyI') {
+        ctrl.cycleDebugMode();
       }
     };
 
@@ -160,6 +179,8 @@ export default function App() {
       data-time={hud.time.toFixed(1)}
       data-mode={hud.stepInside ? (hud.freeFly ? 'step-inside-fly' : 'step-inside-walk') : 'directed'}
       data-grade={hud.whiteLiminal ? 'white-liminal' : hud.surveillance ? 'surveillance' : `act-${hud.act}`}
+      data-neural={hud.neuralPbrEnabled ? (hud.neural.ntcLoaded ? 'ntc' : 'hybrid') : 'classic'}
+      data-debug={hud.debugMode}
     >
       {/* Isolated WebGPU / WebGL2 Canvas Mount (Zero React sibling churn) */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
@@ -214,6 +235,20 @@ export default function App() {
           <span>Shot {hud.shotCode}</span>
           <span aria-hidden="true" className="text-neutral-600">/</span>
           <span>{hud.shotTitle}</span>
+          <span aria-hidden="true" className="text-neutral-600">·</span>
+          <span
+            data-testid="neural-status-badge"
+            className="text-[11px] tracking-wider text-neutral-400"
+          >
+            {hud.neuralPbrEnabled
+              ? `${hud.neural.ntcLoaded ? 'NTC' : 'HYBRID'} + 3D RC-GI · ${hud.neural.fluidResolution}² FLUID`
+              : 'CLASSIC PBR'}
+            {hud.debugMode === 1
+              ? ' · RAW 3D RC-GI'
+              : hud.debugMode === 2
+                ? ' · NTC NORMALS'
+                : ''}
+          </span>
           {hud.stepInside && (
             <>
               <span aria-hidden="true" className="text-neutral-600">·</span>

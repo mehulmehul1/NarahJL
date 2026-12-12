@@ -3,16 +3,29 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { AssetManifest } from './assets';
 import {
   type FilmUniforms,
-  createWorldTriplanarPbrMaterial,
   createMirrorFloorMaterial,
-  createFissureWalkwayMaterial,
   createVolumetricConeMaterial,
   createClerestoryShaftMaterial,
   createHazeLayerMaterial,
-  createEclipseSkyMaterial,
-  createEclipseOrbMaterial,
-  createInvisibleSphereMaterial,
 } from './shaders';
+import {
+  NEURAL_WALL_CONCRETE,
+  NEURAL_PILLAR_STONE,
+  NEURAL_THRONE_MONOLITH,
+  createHybridArchitectureMaterial,
+  createHybridFissureWalkwayMaterial,
+  createNeuralForgedIronMaterial,
+  createNeuralWetTearMaterial,
+  createAnalyticRadialShadowMaterial,
+  createAnalyticDustMoteMaterial,
+} from './neural/neuralMaterials';
+import {
+  createPixelNetUnseenSphereMaterial,
+  createLiveNeuralEclipseOrbMaterial,
+  createLiveNeuralEclipseSkyMaterial,
+} from './neural/pixelNetOptics';
+import type { HandwiredNeuralFluid } from './neural/handwiredFluid';
+import type { RadianceCascades3D } from './neural/radianceCascades3D';
 import { HAMMER_STRIKES, type WorldTimelineState } from './timeline';
 
 export interface FilmWorld {
@@ -44,6 +57,8 @@ export interface FilmWorld {
     camera: THREE.Camera,
     whiteLiminal: boolean,
     jlCrownWorldPos?: THREE.Vector3,
+    neuralMix?: number,
+    debugMode?: 0 | 1 | 2,
   ) => void;
   dispose: () => void;
 }
@@ -94,6 +109,8 @@ export function createFilmWorld(
   renderer: THREE.WebGPURenderer,
   assets: AssetManifest,
   uniforms: FilmUniforms,
+  neuralFluid: HandwiredNeuralFluid,
+  rc3d: RadianceCascades3D,
   isSoftwareGl: boolean,
 ): FilmWorld {
   // Subtle dark studio environment so forged iron nails, wet tears, and taraazoo glint cleanly
@@ -120,75 +137,137 @@ export function createFilmWorld(
   chamberGroup.add(leftHallWing, rightHallWing, ceilingGroup);
 
   // ============================================================================
-  // SHARED WORLD-SPACE TRIPLANAR MULTI-MAP PBR MATERIALS (Refinement #1 & #2)
+  // HYBRID NEURAL-GUIDED PBR ARCHITECTURE MATERIALS
+  // Real artist PNG PBR maps fed INTO per-pixel MLPs + live handwiredFluid capillary coupling!
   // ============================================================================
-  const pillarTriplanarMat = createWorldTriplanarPbrMaterial(assets.pbr.wallConcrete, uniforms, {
-    tileScale: 0.42,
-    tintHex: 0xd8dce2,
-    useVertexColor: true,
-    bumpScale: 0.055,
-    moistureHeight: 1.55,
-    dissolveWithEclipse: true,
-  });
+  const ntcWall = assets.ntc?.materials.wallConcrete;
+  const ntcThrone = assets.ntc?.materials.throneStone;
+  const ntcWalkway = assets.ntc?.materials.walkwayFissure;
+  const ntcFloor = assets.ntc?.materials.floorGrit;
 
-  const wallConcreteTriplanarMat = createWorldTriplanarPbrMaterial(assets.pbr.wallConcrete, uniforms, {
-    tileScale: 0.34,
-    tintHex: 0xa2a8b0,
-    useVertexColor: false,
-    bumpScale: 0.048,
-    moistureHeight: 1.4,
-    dissolveWithEclipse: true,
-  });
+  const pillarTriplanarMat = createHybridArchitectureMaterial(
+    assets.pbr.wallConcrete,
+    NEURAL_PILLAR_STONE,
+    neuralFluid,
+    uniforms,
+    {
+      tintHex: 0xd8dce2,
+      uvScale: 0.42,
+      useVertexColor: true,
+      bumpScale: 0.068,
+      moistureHeight: 1.65,
+      dissolveWithEclipse: true,
+      ntcMat: ntcWall,
+      rc3d,
+    },
+  );
 
-  const atriumWallTriplanarMat = createWorldTriplanarPbrMaterial(assets.pbr.wallConcrete, uniforms, {
-    tileScale: 0.30,
-    tintHex: 0xb0b6be,
-    useVertexColor: false,
-    bumpScale: 0.045,
-    moistureHeight: 0.6,
-    dissolveWithEclipse: true,
-  });
+  const wallConcreteTriplanarMat = createHybridArchitectureMaterial(
+    assets.pbr.wallConcrete,
+    NEURAL_WALL_CONCRETE,
+    neuralFluid,
+    uniforms,
+    {
+      tintHex: 0xa4aab2,
+      uvScale: 0.30,
+      useVertexColor: false,
+      bumpScale: 0.056,
+      moistureHeight: 1.50,
+      dissolveWithEclipse: true,
+      ntcMat: ntcWall,
+      rc3d,
+    },
+  );
 
-  const throneStoneTriplanarMat = createWorldTriplanarPbrMaterial(assets.pbr.throneStone, uniforms, {
-    tileScale: 0.62,
-    tintHex: 0x969aa0,
-    useVertexColor: false,
-    bumpScale: 0.052,
-    moistureHeight: 0.72,
-    dissolveWithEclipse: false,
-  });
+  const atriumWallTriplanarMat = createHybridArchitectureMaterial(
+    assets.pbr.wallConcrete,
+    NEURAL_WALL_CONCRETE,
+    neuralFluid,
+    uniforms,
+    {
+      tintHex: 0xb0b6be,
+      uvScale: 0.28,
+      useVertexColor: false,
+      bumpScale: 0.052,
+      moistureHeight: 0.65,
+      dissolveWithEclipse: true,
+      ntcMat: ntcWall,
+      rc3d,
+    },
+  );
 
-  const daisStoneTriplanarMat = createWorldTriplanarPbrMaterial(assets.pbr.throneStone, uniforms, {
-    tileScale: 0.48,
-    tintHex: 0x686c72,
-    useVertexColor: false,
-    bumpScale: 0.04,
-    moistureHeight: 0.4,
-    dissolveWithEclipse: true,
-  });
+  const throneStoneTriplanarMat = createHybridArchitectureMaterial(
+    assets.pbr.throneStone,
+    NEURAL_THRONE_MONOLITH,
+    neuralFluid,
+    uniforms,
+    {
+      tintHex: 0xa0a4aa,
+      uvScale: 0.65,
+      useVertexColor: false,
+      bumpScale: 0.064,
+      moistureHeight: 0.78,
+      dissolveWithEclipse: false,
+      morphWithEclipse: true,
+      ntcMat: ntcThrone,
+      rc3d,
+    },
+  );
 
-  const portalConcreteMat = createWorldTriplanarPbrMaterial(assets.pbr.wallConcrete, uniforms, {
-    tileScale: 0.36,
-    tintHex: 0x45484d,
-    useVertexColor: false,
-    bumpScale: 0.042,
-    moistureHeight: 1.2,
-    dissolveWithEclipse: false,
-  });
+  const daisStoneTriplanarMat = createHybridArchitectureMaterial(
+    assets.pbr.throneStone,
+    NEURAL_THRONE_MONOLITH,
+    neuralFluid,
+    uniforms,
+    {
+      tintHex: 0x72767c,
+      uvScale: 0.48,
+      useVertexColor: false,
+      bumpScale: 0.050,
+      moistureHeight: 0.45,
+      dissolveWithEclipse: true,
+      ntcMat: ntcThrone,
+      rc3d,
+    },
+  );
 
-  const rustedIronMat = new THREE.MeshStandardMaterial({
-    color: 0x26201c,
-    roughness: 0.66,
+  const portalConcreteMat = createHybridArchitectureMaterial(
+    assets.pbr.wallConcrete,
+    NEURAL_WALL_CONCRETE,
+    neuralFluid,
+    uniforms,
+    {
+      tintHex: 0x484b50,
+      uvScale: 0.26,
+      useVertexColor: false,
+      bumpScale: 0.048,
+      moistureHeight: 1.35,
+      dissolveWithEclipse: false,
+      morphWithEclipse: true,
+      ntcMat: ntcWall,
+      rc3d,
+    },
+  );
+
+  const rustedIronMat = createNeuralForgedIronMaterial({
+    baseHex: 0x26201c,
+    rustTintHex: 0x2e1a12,
     metalness: 0.78,
+    bumpScale: 0.025,
+    uniforms,
+    rc3d,
   });
 
   // ============================================================================
-  // 1. LIVE TSL PLANAR REFLECTOR INFINITE MIRROR-WATER & GRITTY CONCRETE FLOOR
+  // 1. LIVE TSL PLANAR REFLECTOR + `handwired` NEURAL FLUID + NTC/HYBRID GRIT + 3D RC-GI FLOOR
   // ============================================================================
   const { material: mirrorFloorMat, reflectorTarget } = createMirrorFloorMaterial(
-    assets,
+    assets.pbr.floorGrit,
+    neuralFluid,
     uniforms,
     isSoftwareGl,
+    rc3d,
+    ntcFloor,
   );
   const mirrorFloor = new THREE.Mesh(new THREE.PlaneGeometry(340, 340, 1, 1), mirrorFloorMat);
   mirrorFloor.rotation.x = -Math.PI / 2;
@@ -201,21 +280,28 @@ export function createFilmWorld(
   scene.add(reflectorTarget);
 
   // ============================================================================
-  // 2. CENTRAL RAISED FISSURE WALKWAY (Painting 1 Centerpiece)
+  // 2. CENTRAL RAISED FISSURE WALKWAY (NTC/Real 06_walkway_fissure_* + Live Fluid + 3D RC-GI!)
   // ============================================================================
-  const walkwayGeo = new THREE.PlaneGeometry(2.38, 26.0, 36, 110);
+  const walkwayGeo = new THREE.PlaneGeometry(2.38, 26.0, 48, 140);
   walkwayGeo.rotateX(-Math.PI / 2);
-  const walkwayMat = createFissureWalkwayMaterial(assets, uniforms);
+  const walkwayMat = createHybridFissureWalkwayMaterial(
+    assets.pbr.walkwayFissure,
+    neuralFluid,
+    uniforms,
+    rc3d,
+    ntcWalkway,
+  );
   const fissureWalkway = new THREE.Mesh(walkwayGeo, walkwayMat);
-  fissureWalkway.position.set(0, 0.042, 7.0);
+  // Placed at y = 0.105m so full -0.095m crack displacement stays cleanly at y = +0.010m above y = 0 mirror floor!
+  fissureWalkway.position.set(0, 0.105, 7.0);
   fissureWalkway.receiveShadow = !isSoftwareGl;
   scene.add(fissureWalkway);
 
-  const curbGeo = new THREE.BoxGeometry(0.14, 0.055, 26.0);
+  const curbGeo = new THREE.BoxGeometry(0.14, 0.115, 26.0);
   const leftCurb = new THREE.Mesh(curbGeo, wallConcreteTriplanarMat);
-  leftCurb.position.set(-1.24, 0.028, 7.0);
+  leftCurb.position.set(-1.24, 0.058, 7.0);
   const rightCurb = new THREE.Mesh(curbGeo, wallConcreteTriplanarMat);
-  rightCurb.position.set(1.24, 0.028, 7.0);
+  rightCurb.position.set(1.24, 0.058, 7.0);
   chamberGroup.add(leftCurb, rightCurb);
 
   // ============================================================================
@@ -253,22 +339,8 @@ export function createFilmWorld(
     throneGroup.add(fallbackThrone);
   }
 
-  // Soft radial contact shadow under the dais
-  const shadowCanvas = document.createElement('canvas');
-  shadowCanvas.width = 128;
-  shadowCanvas.height = 128;
-  const sCtx = shadowCanvas.getContext('2d')!;
-  const grad = sCtx.createRadialGradient(64, 64, 16, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(0,0,0,0.82)');
-  grad.addColorStop(0.55, 'rgba(0,0,0,0.38)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  sCtx.fillStyle = grad;
-  sCtx.fillRect(0, 0, 128, 128);
-  const throneShadowMat = new THREE.MeshBasicMaterial({
-    map: new THREE.CanvasTexture(shadowCanvas),
-    transparent: true,
-    depthWrite: false,
-  });
+  // Soft analytic radial contact shadow under the dais (zero CanvasTexture!)
+  const throneShadowMat = createAnalyticRadialShadowMaterial(0.82);
   const throneShadow = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 4.6), throneShadowMat);
   throneShadow.rotation.x = -Math.PI / 2;
   throneShadow.position.set(0, 0.01, -0.05);
@@ -340,10 +412,13 @@ export function createFilmWorld(
   const leftSideRibs = new THREE.InstancedMesh(sideRibGeo, wallConcreteTriplanarMat, rowsAlongZ);
   const rightSideRibs = new THREE.InstancedMesh(sideRibGeo, wallConcreteTriplanarMat, rowsAlongZ);
   const cageGeo = new THREE.BoxGeometry(0.18, 0.09, 1.85);
-  const deadCageMat = new THREE.MeshStandardMaterial({
-    color: 0x242628,
-    roughness: 0.45,
+  const deadCageMat = createNeuralForgedIronMaterial({
+    baseHex: 0x242628,
+    rustTintHex: 0x201815,
     metalness: 0.68,
+    bumpScale: 0.018,
+    uniforms,
+    rc3d,
   });
   const leftCages = new THREE.InstancedMesh(cageGeo, deadCageMat, rowsAlongZ);
   const rightCages = new THREE.InstancedMesh(cageGeo, deadCageMat, rowsAlongZ);
@@ -424,6 +499,8 @@ export function createFilmWorld(
   const leftSlits = new THREE.InstancedMesh(slitGeo, slitMat, slitCount);
   const rightSlits = new THREE.InstancedMesh(slitGeo, slitMat, slitCount);
 
+  const debugOverlayMeshes: THREE.Object3D[] = [];
+
   for (let i = 0; i < slitCount; i++) {
     const z = -26 + i * 7.2;
     dummy.scale.set(1, 1, 1);
@@ -445,12 +522,14 @@ export function createFilmWorld(
       shaftL.rotation.set(0, 0, -0.34);
       shaftL.renderOrder = 4;
       leftHallWing.add(shaftL);
+      debugOverlayMeshes.push(shaftL);
 
       const shaftR = new THREE.Mesh(shaftGeo, shaftMat);
       shaftR.position.set(2.35, 7.6, z + 3.2);
       shaftR.rotation.set(0, 0, 0.34);
       shaftR.renderOrder = 4;
       rightHallWing.add(shaftR);
+      debugOverlayMeshes.push(shaftR);
     }
   }
   leftSlits.instanceMatrix.needsUpdate = true;
@@ -509,6 +588,7 @@ export function createFilmWorld(
   portalMistB.position.set(0, 3.9, 3.4);
   portalMistB.renderOrder = 5;
   darkPortalGroup.add(portalMistA, portalMistB);
+  debugOverlayMeshes.push(portalMistA, portalMistB);
 
   // ============================================================================
   // 6. CROOKED HERO OVERHEAD FLUORESCENT TUBE + SUSPENSION CHAINS + VOLUMETRIC CONE
@@ -555,26 +635,20 @@ export function createFilmWorld(
   volumetricCone.renderOrder = 4;
   ceilingGroup.add(volumetricCone);
 
-  // Periodic dripping water droplet falling into left puddle
-  const waterDropMat = new THREE.MeshStandardMaterial({
-    color: 0xdce4ea,
-    roughness: 0.05,
-    metalness: 0.2,
-    transparent: true,
-    opacity: 0.85,
-  });
+  // Periodic dripping water droplet falling into left puddle (zero-PNG neural wet tear material)
+  const waterDropMat = createNeuralWetTearMaterial(uniforms);
   const waterDropMesh = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), waterDropMat);
   waterDropMesh.scale.set(0.75, 1.85, 0.75);
   waterDropMesh.position.set(-2.9, 5.2, 1.5);
   chamberGroup.add(waterDropMesh);
 
   // ============================================================================
-  // 7. PAINTING 2 PLANETARY COSMIC ECLIPSE SKY DOME + 18-24m ORB + CORONA RAYS
-  //    (Refinement #5)
+  // 7. 100% LIVE 3D VOLUMETRIC NEURAL `Pixel-Net` ECLIPSE SKY + 21.6m ORB + SPHERE
+  //    (ZERO floating PNGs — true 3D raymarched volumetric celestial sphere!)
   // ============================================================================
   const eclipseSky = new THREE.Mesh(
     new THREE.SphereGeometry(185, 48, 28),
-    createEclipseSkyMaterial(assets, uniforms),
+    createLiveNeuralEclipseSkyMaterial(uniforms),
   );
   eclipseSky.position.y = 0.0;
   eclipseSky.renderOrder = -2;
@@ -584,25 +658,25 @@ export function createFilmWorld(
   eclipseGroup.position.set(0.4, 1.65, 0.8);
   scene.add(eclipseGroup);
 
-  // Base 6.0m corona plane => inner occulting planetary orb base diameter = 2.4m.
-  // At eclipseScale = 9.0 in Shot 08, planetary orb diameter = 21.6m (~13x JL's height, matching Painting 2!)
-  const eclipseCoronaMat = createEclipseOrbMaterial(assets, uniforms);
-  const eclipseCoronaPlane = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 6.0), eclipseCoronaMat);
+  // True 3D volumetric bounding sphere (radius 3.0m -> inner occulting planetary sphere radius = 1.185m, diameter = 2.37m).
+  // At eclipseScale = 7.6 in Shot 08, 3D planetary orb diameter = 18.0m and full volumetric corona = 45.6m!
+  const eclipseCoronaMat = createLiveNeuralEclipseOrbMaterial(uniforms);
+  const eclipseCoronaPlane = new THREE.Mesh(new THREE.SphereGeometry(3.0, 64, 48), eclipseCoronaMat);
+  eclipseCoronaPlane.frustumCulled = false;
   eclipseCoronaPlane.renderOrder = 2;
   eclipseGroup.add(eclipseCoronaPlane);
 
-  // Invisible Sphere of the Universe heat-refraction shimmer (Shots 03 & 06)
+  // Audio/Strike-Coupled Pixel-Net Unseen Sphere of the Universe (Snell refraction + Jacobian caustics)
   const invisibleSphere = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.92, 3),
-    createInvisibleSphereMaterial(uniforms),
+    new THREE.SphereGeometry(0.92, 64, 48),
+    createPixelNetUnseenSphereMaterial(uniforms),
   );
   invisibleSphere.position.set(0.35, 1.62, -1.6);
   invisibleSphere.renderOrder = 3;
   scene.add(invisibleSphere);
 
   // ============================================================================
-  // 8. 6 DEPTH-STACKED VOLUMETRIC HAZE PLANES + GPU DUST MOTES + IRON SPARK BURST
-  //    (Refinement #6: Deterministic iron-rust dust & micro-sparks on every strike!)
+  // 8. 6 DEPTH-STACKED VOLUMETRIC HAZE PLANES + ANALYTIC DUST MOTES + IRON SPARK BURST
   // ============================================================================
   const hazePlaneGeo = new THREE.PlaneGeometry(30, 13);
   for (let i = 0; i < 6; i++) {
@@ -610,33 +684,13 @@ export function createFilmWorld(
     haze.position.set((i % 2 === 0 ? -1 : 1) * 0.8, 3.6, -24 + i * 7.2);
     haze.renderOrder = 5;
     scene.add(haze);
+    debugOverlayMeshes.push(haze);
   }
 
-  // Soft circular Gaussian dust-mote alpha texture (no square pixels!)
-  const dustCanvas = document.createElement('canvas');
-  dustCanvas.width = 64;
-  dustCanvas.height = 64;
-  const dCtx = dustCanvas.getContext('2d')!;
-  const dGrad = dCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  dGrad.addColorStop(0, 'rgba(255,255,255,0.95)');
-  dGrad.addColorStop(0.45, 'rgba(220,230,240,0.45)');
-  dGrad.addColorStop(1, 'rgba(0,0,0,0)');
-  dCtx.fillStyle = dGrad;
-  dCtx.fillRect(0, 0, 64, 64);
-  const dustTex = new THREE.CanvasTexture(dustCanvas);
-
-  // GPU-instanced drifting cathedral dust motes inside the central light-well
+  // GPU-instanced drifting cathedral dust motes (pure TSL analytic radial falloff — zero CanvasTexture!)
   const DUST_COUNT = isSoftwareGl ? 50 : 140;
   const dustGeo = new THREE.PlaneGeometry(0.055, 0.055);
-  const dustMat = new THREE.MeshBasicMaterial({
-    color: 0xcbd4dc,
-    map: dustTex,
-    transparent: true,
-    opacity: 0.26,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
+  const dustMat = createAnalyticDustMoteMaterial(uniforms);
   const dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, DUST_COUNT);
   dustMesh.frustumCulled = false;
   dustMesh.renderOrder = 6;
@@ -702,16 +756,27 @@ export function createFilmWorld(
     camera: THREE.Camera,
     whiteLiminal: boolean,
     jlCrownWorldPos?: THREE.Vector3,
+    neuralMix = 1.0,
+    debugMode: 0 | 1 | 2 = 0,
   ) => {
     const k = state.fluorescentK;
+    const isDebug = debugMode !== 0;
     tubeSpot.intensity = 118 * k;
-    throneBounce.intensity = 15.0 * k * (1 - state.eclipseMix) + 2.4 * state.orbGlow;
+    // Protect Painting 1 Chiaroscuro: when 3D RC-GI is active (`neuralMix > 0`), dial down fake bounce fill by 62%
+    // so real pillar-occluded floor & fluorescent bounce replaces fake fill light while preserving inner-pier relief!
+    throneBounce.intensity =
+      15.0 * (1.0 - 0.62 * neuralMix) * k * (1 - state.eclipseMix) +
+      2.4 * (1.0 - 0.55 * neuralMix) * state.orbGlow;
     heroTubeMat.color.setRGB(
       Math.min(1, 0.08 + 0.92 * k),
       Math.min(1, 0.08 + 0.94 * k),
       Math.min(1, 0.10 + 0.96 * k),
     );
-    volumetricCone.visible = k > 0.02 && state.eclipseMix < 0.82;
+    volumetricCone.visible = !isDebug && k > 0.02 && state.eclipseMix < 0.82;
+    dustMesh.visible = !isDebug;
+    for (let i = 0; i < debugOverlayMeshes.length; i++) {
+      debugOverlayMeshes[i].visible = !isDebug;
+    }
 
     // Physical Shot 07 brutalist pier & wall recession outward into ink fog (Refinement #5)
     const expand = state.hallExpansion;
@@ -749,7 +814,6 @@ export function createFilmWorld(
       state.eclipsePosition.z,
     );
     eclipseGroup.scale.setScalar(state.eclipseScale);
-    eclipseCoronaPlane.quaternion.copy(camera.quaternion);
 
     orbPoint.position.set(
       state.eclipsePosition.x,
@@ -758,13 +822,7 @@ export function createFilmWorld(
     );
     orbPoint.intensity = state.orbGlow * 185.0;
 
-    // Drifting cathedral dust motes in central shaft
-    dustMat.opacity = THREE.MathUtils.lerp(0.28 * Math.max(k, 0.2), 0.16, state.eclipseMix);
-    dustMat.color.setRGB(
-      THREE.MathUtils.lerp(0.80, 0.62, state.eclipseMix),
-      THREE.MathUtils.lerp(0.84, 0.82, state.eclipseMix),
-      THREE.MathUtils.lerp(0.88, 0.46, state.eclipseMix),
-    );
+    // Drifting cathedral dust motes in central shaft (color & opacity driven live via TSL uniforms!)
     for (let i = 0; i < DUST_COUNT; i++) {
       const rx = (hash01(i * 3.1 + 1) - 0.5) * 8.4;
       const rz = -14.0 + hash01(i * 5.7 + 2) * 24.0;
@@ -838,8 +896,10 @@ export function createFilmWorld(
       (scene.background as THREE.Color).setRGB(bgR, bgG, bgB);
       (scene.fog as THREE.FogExp2).color.setRGB(bgR, bgG, bgB);
       (scene.fog as THREE.FogExp2).density = THREE.MathUtils.lerp(0.028, 0.0052, state.eclipseMix);
-      // Refinement #2 strict cap: Ambient fill <= 0.14 in Act I so side alcoves stay velvet ink-black!
-      hemi.intensity = THREE.MathUtils.lerp(0.13, 0.28, state.eclipseMix);
+      // Protect Painting 1 chiaroscuro: dial hemi down to 0.04 in Act I when 3D RC-GI is active!
+      const act1Hemi = THREE.MathUtils.lerp(0.13, 0.04, neuralMix);
+      const act2Hemi = THREE.MathUtils.lerp(0.28, 0.16, neuralMix);
+      hemi.intensity = THREE.MathUtils.lerp(act1Hemi, act2Hemi, state.eclipseMix);
       rimDir.color.setRGB(
         THREE.MathUtils.lerp(0.66, 0.56, state.eclipseMix),
         THREE.MathUtils.lerp(0.72, 0.78, state.eclipseMix),
