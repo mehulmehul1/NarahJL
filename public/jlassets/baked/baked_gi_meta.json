@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "baker": "gi_baker_cpp17_sah_bvh",
+  "lmRes": 1024,
+  "spp": 128,
+  "probeSpp": 80,
+  "bounces": 4,
+  "probeDims": [
+    32,
+    20,
+    64
+  ],
+  "probeMin": [
+    -12,
+    0,
+    -40
+  ],
+  "probeMax": [
+    12,
+    16,
+    24
+  ],
+  "floorLightmapRect": {
+    "u0": 0.00634765625,
+    "v0": 0.00634765625,
+    "u1": 0.25439453125,
+    "v1": 0.69287109375,
+    "xMin": -11.6,
+    "xMax": 11.6,
+    "zMin": -40,
+    "zMax": 24
+  },
+  "walkwayLightmapRect": {
+    "u0": 0.26123046875,
+    "v0": 0.00634765625,
+    "u1": 0.28955078125,
+    "v1": 0.32470703125,
+    "xMin": -1.19,
+    "xMax": 1.19,
+    "zMin": -6,
+    "zMax": 20
+  },
+  "stats": {
+    "totalTriangles": 10172,
+    "bakedTriangles": 2600,
+    "occluderTriangles": 7572,
+    "chartCount": 1300,
+    "atlasUtilization": 0.2855,
+    "minGutterPx": 6,
+    "texelsPerMeter": 4.49
+  },
+  "files": {
+    "lmTube": "baked/lm_tube.bin",
+    "lmClerestory": "baked/lm_clerestory.bin",
+    "probesTube": "baked/probes_tube.bin",
+    "probesClerestory": "baked/probes_clerestory.bin"
+  },
+  "fileSizesBytes": {
+    "lm_tube.bin": 4194320,
+    "lm_clerestory.bin": 4194320,
+    "probes_tube.bin": 983080,
+    "probes_clerestory.bin": 983080
+  }
+}

@@ -8,6 +8,9 @@ export default defineConfig(() => {
   const hasLocalNtc = fs.existsSync(
     path.resolve(__dirname, 'public/jlassets/neural/ntc_weights.json'),
   );
+  const hasLocalBakedGi = fs.existsSync(
+    path.resolve(__dirname, 'public/jlassets/baked/baked_gi_meta.json'),
+  );
   const customMocapSlots = [
     'crawler_ritual',
     'weird_touch_push',
@@ -20,6 +23,7 @@ export default defineConfig(() => {
   return {
     define: {
       __HAS_LOCAL_NTC__: JSON.stringify(hasLocalNtc),
+      __HAS_LOCAL_BAKED_GI__: JSON.stringify(hasLocalBakedGi),
       __CUSTOM_MOCAP_FILES__: JSON.stringify(customMocapFiles),
     },
     plugins: [

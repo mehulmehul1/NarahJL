@@ -89,51 +89,93 @@ export interface FilmCharacters {
 }
 
 /**
- * Forged jagged square-shank iron nail geometry with faceted pyramidal head & sharp point.
+ * Multi-segment hand-forged blacksmith iron nail geometry with:
+ *  - 8-sided beveled hammered rose-head flange + 4-facet domed hammer-peened crown
+ *  - Forged neck collar & tapered square-section shank (with optional blacksmith bend or helical twist!)
+ *  - Razor-sharp chiseled diamond point
  */
-export function createForgedNailGeometry(): THREE.BufferGeometry {
+export function createForgedNailGeometry(
+  variant: 'straight' | 'bent' | 'twisted' = 'straight',
+): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   const verts: number[] = [];
   const pushTri = (a: number[], b: number[], c: number[]) => {
     verts.push(...a, ...b, ...c);
   };
 
-  // Square tapered shank (y: 0.0 .. 0.16)
-  const r0 = 0.008;
-  const r1 = 0.0018;
-  const h = 0.16;
-  const ring = (r: number, y: number) => [
-    [r, y, r],
-    [-r, y, r],
-    [-r, y, -r],
-    [r, y, -r],
-  ];
-  const bot = ring(r0, 0.0);
-  const top = ring(r1, h);
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    pushTri(bot[i], bot[j], top[j]);
-    pushTri(bot[i], top[j], top[i]);
+  // Slender hand-forged square blacksmith nail shank:
+  //  - y = -0.026 .. 0.0: tapered chiseled diamond point (embedded inside scalp for crown nails)
+  //  - y = 0.0 .. 0.168: slender square forged shank widening toward the hammered rose-head
+  //  - y = 0.168 .. 0.184: 8-sided beveled hammered rose-head flange + 4-facet domed peen top (OUTER tip!)
+  const segs = 6;
+  const hTotal = 0.168;
+  const rings: number[][][] = [];
+  for (let s = 0; s <= segs; s++) {
+    const f = s / segs;
+    const y = f * hTotal;
+    // Slender 4.8mm -> 7.4mm square forged iron cross-section with neck flare right below rose-head
+    const r = 0.0023 + f * 0.0014 + (f > 0.82 ? ((f - 0.82) / 0.18) * 0.0008 : 0);
+    const bendX = variant === 'bent' ? Math.pow(f, 1.7) * 0.015 : 0;
+    const bendZ = variant === 'bent' ? Math.sin(f * Math.PI) * 0.004 : 0;
+    const twist = variant === 'twisted' ? f * 1.15 : variant === 'bent' ? f * 0.22 : 0.08 * f;
+    const cT = Math.cos(twist);
+    const sT = Math.sin(twist);
+    const baseCorners: [number, number][] = [
+      [r, r],
+      [-r, r],
+      [-r, -r],
+      [r, -r],
+    ];
+    rings.push(
+      baseCorners.map(([cx, cz]) => [
+        cx * cT - cz * sT + bendX,
+        y,
+        cx * sT + cz * cT + bendZ,
+      ]),
+    );
   }
-  const tip = [0, h + 0.042, 0];
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    pushTri(top[i], top[j], tip);
+  for (let s = 0; s < segs; s++) {
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      pushTri(rings[s][i], rings[s][j], rings[s + 1][j]);
+      pushTri(rings[s][i], rings[s + 1][j], rings[s + 1][i]);
+    }
   }
 
-  // Broad irregular hammered iron head at y = -0.015..0.006
-  const hr = 0.021;
-  const hb = ring(hr, -0.012);
-  const ht = ring(hr * 0.92, 0.006);
+  // Chiseled diamond point at y = -0.026 (base tip)
+  const botRing = rings[0];
+  const botTip = [0, -0.026, 0];
   for (let i = 0; i < 4; i++) {
     const j = (i + 1) % 4;
-    pushTri(hb[i], hb[j], ht[j]);
-    pushTri(hb[i], ht[j], ht[i]);
+    pushTri(botRing[j], botRing[i], botTip);
   }
-  pushTri(hb[0], hb[2], hb[1]);
-  pushTri(hb[0], hb[3], hb[2]);
-  pushTri(ht[0], ht[1], ht[2]);
-  pushTri(ht[0], ht[2], ht[3]);
+
+  // Hand-hammered 8-sided beveled rose-head flange + domed peen top at OUTER end (y = hTotal .. hTotal + 0.014)
+  const octN = 8;
+  const headR = variant === 'twisted' ? 0.0102 : variant === 'bent' ? 0.0092 : 0.0098;
+  const headOffX = variant === 'bent' ? 0.0155 : 0.0;
+  const octRing = (rad: number, y: number, jitterScale: number) =>
+    Array.from({ length: octN }, (_, k) => {
+      const a = (k / octN) * Math.PI * 2 + 0.2;
+      const j = 1.0 + Math.sin(k * 3.7 + (variant === 'bent' ? 1.2 : 0)) * jitterScale;
+      return [Math.cos(a) * rad * j + headOffX, y, Math.sin(a) * rad * j];
+    });
+
+  const rimUnder = octRing(headR * 0.62, hTotal - 0.002, 0.06);
+  const rimMid = octRing(headR * 1.04, hTotal + 0.004, 0.11);
+  const rimTop = octRing(headR * 0.78, hTotal + 0.009, 0.08);
+  const underCenter = [headOffX, hTotal - 0.003, 0];
+  const crownCenter = [headOffX, hTotal + 0.0135, 0];
+
+  for (let k = 0; k < octN; k++) {
+    const kn = (k + 1) % octN;
+    pushTri(underCenter, rimUnder[kn], rimUnder[k]);
+    pushTri(rimUnder[k], rimUnder[kn], rimMid[kn]);
+    pushTri(rimUnder[k], rimMid[kn], rimMid[k]);
+    pushTri(rimMid[k], rimMid[kn], rimTop[kn]);
+    pushTri(rimMid[k], rimTop[kn], rimTop[k]);
+    pushTri(crownCenter, rimTop[k], rimTop[kn]);
+  }
 
   geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
   geo.computeVertexNormals();
@@ -338,12 +380,13 @@ function buildGravityTaraazoo(ironMat: THREE.Material): {
   return { root, pendulum, beamGroup, leftPan, rightPan };
 }
 
-/** Build Justice Lady's chaotic 88-nail crown, nathni, wet tear trails, and removable black patti on ANNY Head bone. */
+/** Build Justice Lady's chaotic 88-nail forged crown (3 hand-forged archetypes + scalp entry collars), nathni & wet tears. */
 function attachJusticeLadyHeadProps(
   headBone: THREE.Object3D,
   ironMat: THREE.Material,
+  darkIronMat: THREE.Material,
   tearMat: THREE.Material,
-  nailGeo: THREE.BufferGeometry,
+  nailGeos: readonly [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry],
 ): {
   crownAnchor: THREE.Object3D;
 } {
@@ -351,34 +394,70 @@ function attachJusticeLadyHeadProps(
   crownAnchor.position.set(0, 0.14, 0.01);
   headBone.add(crownAnchor);
 
-  // 88 forged square-shank nails hammered radially at jagged chaotic angles through scalp & hair!
+  // 88 hand-forged blacksmith nails distributed across 3 distinct forged archetypes (straight, bent, twisted)
   const nailCount = 88;
-  const crownInst = new THREE.InstancedMesh(nailGeo, ironMat, nailCount);
-  crownInst.frustumCulled = false;
+  const bucketCounts: [number, number, number] = [30, 29, 29];
+  const crownInsts = [
+    new THREE.InstancedMesh(nailGeos[0], ironMat, bucketCounts[0]),
+    new THREE.InstancedMesh(nailGeos[1], ironMat, bucketCounts[1]),
+    new THREE.InstancedMesh(nailGeos[2], darkIronMat, bucketCounts[2]),
+  ];
+  for (const inst of crownInsts) {
+    inst.frustumCulled = false;
+  }
+
+  // Subtle recessed dark iron puncture craters seating each forged shank flush into the scalp!
+  const collarGeo = new THREE.TorusGeometry(0.0044, 0.0014, 6, 10);
+  collarGeo.rotateX(Math.PI / 2);
+  const collarInst = new THREE.InstancedMesh(collarGeo, darkIronMat, nailCount);
+  collarInst.frustumCulled = false;
+
   const dummy = new THREE.Object3D();
+  const collarDummy = new THREE.Object3D();
+  const bucketIdx = [0, 0, 0];
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const spinQuat = new THREE.Quaternion();
 
   for (let i = 0; i < nailCount; i++) {
-    const phi = Math.acos(1 - (i + 0.5) / nailCount) * 0.68; // Upper skull dome
+    const phi = Math.acos(1 - (i + 0.5) / nailCount) * 0.66; // Upper skull dome
     const theta = i * 2.3999632; // Golden angle spread
-    const r = 0.095 + (i % 5) * 0.004;
+    const r = 0.088 + (i % 5) * 0.0022;
     const x = Math.sin(phi) * Math.cos(theta) * r;
-    const y = 0.092 + Math.cos(phi) * (r * 1.12);
-    const z = Math.sin(phi) * Math.sin(theta) * r * 1.06 + 0.008;
+    const y = 0.090 + Math.cos(phi) * (r * 1.10);
+    const z = Math.sin(phi) * Math.sin(theta) * r * 1.04 + 0.008;
 
-    dummy.position.set(x, y, z);
     const outDir = new THREE.Vector3(x * 1.1, Math.max(0.18, y - 0.04), z * 1.1).normalize();
-    // Chaotic crooked tilt
+    // Chaotic crooked hammered tilt
     outDir.x += Math.sin(i * 7.3) * 0.24;
     outDir.z += Math.cos(i * 5.9) * 0.24;
     outDir.normalize();
-    dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), outDir);
-    const lenScale = 0.72 + ((i * 19) % 11) * 0.11;
-    dummy.scale.set(0.85, lenScale, 0.85);
+
+    // Embed tapered forged shank cleanly into the skull dome with hammered rose-heads standing proud!
+    dummy.position.set(x, y, z).addScaledVector(outDir, -0.006);
+    dummy.quaternion.setFromUnitVectors(upAxis, outDir);
+    spinQuat.setFromAxisAngle(upAxis, (i * 1.618) % (Math.PI * 2));
+    dummy.quaternion.multiply(spinQuat);
+    const lenScale = 0.72 + ((i * 19) % 11) * 0.095;
+    const thickScale = 0.85 + ((i * 13) % 7) * 0.05;
+    dummy.scale.set(thickScale, lenScale, thickScale);
     dummy.updateMatrix();
-    crownInst.setMatrixAt(i, dummy.matrix);
+
+    const arch = i % 3;
+    crownInsts[arch].setMatrixAt(bucketIdx[arch]++, dummy.matrix);
+
+    collarDummy.position.set(x, y, z).addScaledVector(outDir, 0.0005);
+    collarDummy.quaternion.setFromUnitVectors(upAxis, outDir);
+    collarDummy.scale.setScalar(0.88 + (i % 4) * 0.08);
+    collarDummy.updateMatrix();
+    collarInst.setMatrixAt(i, collarDummy.matrix);
   }
-  crownInst.instanceMatrix.needsUpdate = true;
-  headBone.add(crownInst);
+
+  for (const inst of crownInsts) {
+    inst.instanceMatrix.needsUpdate = true;
+    headBone.add(inst);
+  }
+  collarInst.instanceMatrix.needsUpdate = true;
+  headBone.add(collarInst);
 
   // Circular forged iron Nathni (nose ring) glinting on her nostril
   const nathni = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0026, 8, 18), ironMat);
@@ -548,22 +627,27 @@ export function createFilmCharacters(
   rc3d: RadianceCascades3D,
   isSoftwareGl: boolean,
 ): FilmCharacters {
-  const nailGeo = createForgedNailGeometry();
+  const nailGeo = createForgedNailGeometry('straight');
+  const nailGeoBent = createForgedNailGeometry('bent');
+  const nailGeoTwisted = createForgedNailGeometry('twisted');
   const ntcCharcoal = assets.ntc?.materials.charcoal;
+  const bakedGi = assets.bakedGi;
 
-  // NTC / Hybrid Neural-Guided Bind-Pose PBR + 3D RC-GI Materials (zero texture swim!)
+  // NTC / Hybrid Neural-Guided Bind-Pose PBR + 4-Bounce L1 SH Probes + 3D RC-GI Materials (zero texture swim!)
   const jlSaariMat = createHybridSkinnedSaariMaterial(
     assets.charcoal,
     uniforms,
     rc3d,
     ntcCharcoal,
+    bakedGi,
   );
   const cultCharcoalMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
-    tintHex: 0x222326,
-    rimStrength: 0.32,
-    sheenRoughness: 0.86,
+    tintHex: 0x3a3d44,
+    rimStrength: 0.44,
+    sheenRoughness: 0.82,
     ntcMat: ntcCharcoal,
     rc3d,
+    bakedGi,
   });
   const silhouetteMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
     tintHex: 0x0e0f12,
@@ -571,6 +655,7 @@ export function createFilmCharacters(
     sheenRoughness: 0.93,
     ntcMat: ntcCharcoal,
     rc3d,
+    bakedGi,
   });
 
   const forgedIronMat = createNeuralForgedIronMaterial({
@@ -580,6 +665,7 @@ export function createFilmCharacters(
     bumpScale: 0.028,
     uniforms,
     rc3d,
+    bakedGi,
   });
   const propDarkIronMat = createNeuralForgedIronMaterial({
     baseHex: 0x2c2928,
@@ -588,10 +674,11 @@ export function createFilmCharacters(
     bumpScale: 0.032,
     uniforms,
     rc3d,
+    bakedGi,
   });
-  const pattiMat = createNeuralBlackPattiMaterial(uniforms, rc3d);
+  const pattiMat = createNeuralBlackPattiMaterial(uniforms, rc3d, bakedGi);
   const tearMat = createNeuralWetTearMaterial(uniforms);
-  const woodMat = createNeuralSplinteredWoodMaterial(uniforms, rc3d);
+  const woodMat = createNeuralSplinteredWoodMaterial(uniforms, rc3d, bakedGi);
 
   // ============================================================================
   // 1. ANNY JUSTICE LADY (`justice_lady.glb`) + CLONED SAARI (Zero rubber facial wobble!)
@@ -605,11 +692,12 @@ export function createFilmCharacters(
   const jlRig = collectBonesAndRestPoses(jlModel);
 
   const jlSkinMat = createHybridSkinnedCharcoalMaterial(assets.charcoal, uniforms, {
-    tintHex: 0x262629,
-    rimStrength: 0.36,
-    sheenRoughness: 0.80,
+    tintHex: 0x42454c,
+    rimStrength: 0.48,
+    sheenRoughness: 0.76,
     ntcMat: ntcCharcoal,
     rc3d,
+    bakedGi,
   });
 
   jlModel.traverse((child) => {
@@ -646,14 +734,15 @@ export function createFilmCharacters(
     soleOffset: 0.052,
   };
 
-  // Mount 88-nail crown, circular nathni & wet cheek tears directly on ANNY Head bone
+  // Mount 3-archetype hand-forged 88-nail crown, scalp collars, circular nathni & wet cheek tears on ANNY Head bone
   let crownAnchor: THREE.Object3D = jlRoot;
   if (jlRig.bones['Head']) {
     const headProps = attachJusticeLadyHeadProps(
       jlRig.bones['Head'],
       forgedIronMat,
+      propDarkIronMat,
       tearMat,
-      nailGeo,
+      [nailGeo, nailGeoBent, nailGeoTwisted],
     );
     crownAnchor = headProps.crownAnchor;
   }
@@ -1644,6 +1733,7 @@ export function createFilmCharacters(
       const bLS = actor.bones['LeftShoulder'] ?? actor.bones['LeftArm'];
       const bRS = actor.bones['RightShoulder'] ?? actor.bones['RightArm'];
       const bSp = actor.bones['Spine2'] ?? actor.bones['Spine'];
+      const bHp = actor.bones['Hips'];
 
       if (bLS && bRS) {
         bLS.getWorldPosition(dst.leftShoulder);
@@ -1659,15 +1749,20 @@ export function createFilmCharacters(
       } else {
         dst.spineTop.set(actor.root.position.x, actor.root.position.y + 1.45, actor.root.position.z);
       }
+      if (bHp) {
+        bHp.getWorldPosition(dst.hipsPos);
+      } else {
+        dst.hipsPos.set(actor.root.position.x, actor.root.position.y + 0.88, actor.root.position.z);
+      }
       dst.facingYaw = st.rotationY;
       dst.speedBoost =
         st.clip === 'sprint'
           ? 1.0
           : st.clip === 'hammer_smash'
-            ? 0.72
+            ? 0.45
             : st.clip === 'crawl'
-              ? 0.28
-              : 0.36;
+              ? 0.0
+              : 0.25;
     }
   };
 

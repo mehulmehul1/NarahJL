@@ -9,8 +9,10 @@ import {
   type NtcLoadedMaterial,
   type NtcMaterialKey,
 } from './neural/ntcDecoder';
+import { loadBakedGiBundle, type BakedGiBundle } from './neural/bakedGi';
 
 declare const __HAS_LOCAL_NTC__: boolean | undefined;
+declare const __HAS_LOCAL_BAKED_GI__: boolean | undefined;
 declare const __CUSTOM_MOCAP_FILES__: string[] | undefined;
 
 export const ASSET_BASES = [
@@ -86,6 +88,7 @@ export interface AssetManifest {
   };
   charcoal: SlicedPbrSet;
   ntc: NtcBundle | null;
+  bakedGi: BakedGiBundle | null;
   pbr: {
     wallConcrete: SlicedPbrSet;
     walkwayFissure: {
@@ -104,6 +107,7 @@ export interface AssetManifest {
     ntcLoaded: boolean;
     ntcCompressedKb: number;
     ntcMeanPsnrDb: number;
+    bakedGiLoaded: boolean;
     surfacePngs: number;
     source: string;
   };
@@ -340,6 +344,17 @@ export async function loadAllAssets(
     } catch {
       // Gracefully fall back to Hybrid Neural-Guided PBR
       ntcBundle = null;
+    }
+  }
+
+  // Load C++17 4-bounce path-traced HDR lightmaps + 3D L1 SH probe volumes when present on disk
+  const shouldProbeBakedGi =
+    typeof __HAS_LOCAL_BAKED_GI__ !== 'undefined' && __HAS_LOCAL_BAKED_GI__;
+  let bakedGiBundle: BakedGiBundle | null = null;
+  if (shouldProbeBakedGi) {
+    bakedGiBundle = await loadBakedGiBundle(`${ASSET_BASES[0]}baked`);
+    if (bakedGiBundle) {
+      loadedCount += 5; // meta + 2 HDR lightmaps + 2 L1 SH probe volumes
     }
   }
 
@@ -609,6 +624,7 @@ export async function loadAllAssets(
     kana: { meta },
     charcoal: charcoalSet,
     ntc: ntcBundle,
+    bakedGi: bakedGiBundle,
     pbr: {
       wallConcrete: wallConcreteSet,
       walkwayFissure: walkwayFissureSet,
@@ -623,6 +639,7 @@ export async function loadAllAssets(
       ntcLoaded: ntcBundle !== null,
       ntcCompressedKb: ntcBundle?.totalCompressedKb ?? 0,
       ntcMeanPsnrDb: ntcBundle?.manifest.meanPsnrDb ?? 0,
+      bakedGiLoaded: bakedGiBundle !== null,
       surfacePngs: surfacePngsLoaded,
       source: primarySource,
     },
@@ -631,12 +648,20 @@ export async function loadAllAssets(
   console.info(
     `[ASSET MANIFEST] mode=${ntcBundle ? 'ntc-neural-pbr' : 'hybrid-neural-pbr'} | ` +
       `ntc=${ntcBundle ? `loaded(${ntcBundle.totalCompressedKb}KB,PSNR=${ntcBundle.manifest.meanPsnrDb}dB)` : 'fallback-hybrid'} | ` +
+      `bakedGI=${bakedGiBundle ? `active(${bakedGiBundle.meta.lmRes}px,${bakedGiBundle.meta.bounces}b,${bakedGiBundle.meta.probeDims.join('x')})` : 'off'} | ` +
       `rc3dGI=active | eclipse=live-neural-3d | fluid=active | pixelNet=active | ` +
       `source=${primarySource} | loaded=${loadedCount} | surfacePNGs=${surfacePngsLoaded} | fbxMocap=${fbxLoaded}/7 | fallbacks=${fallbackCount} | ` +
       `props=[throne:${!!throne},pillar:${!!pillar},mask:${!!mask},hammer:${!!hammer},pauldron:${!!pauldron}] | ` +
       `chars=[jl:${!!justiceLady},gaunt:${!!cultistGaunt},sprint:${!!cultistSprinter},weird:${!!cultistWeird}]`,
   );
 
-  onProgress?.(1, ntcBundle ? 'NTC Neural Compression + 3D RC-GI Ready' : 'Hybrid Neural PBR + 3D RC-GI Ready');
+  onProgress?.(
+    1,
+    bakedGiBundle
+      ? '4-Bounce Path-Traced GI + NTC + 3D RC-GI Ready'
+      : ntcBundle
+        ? 'NTC Neural Compression + 3D RC-GI Ready'
+        : 'Hybrid Neural PBR + 3D RC-GI Ready',
+  );
   return manifest;
 }

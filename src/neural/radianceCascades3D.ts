@@ -86,6 +86,8 @@ export interface RadianceCascadesStepParams {
   bloodRadius: number;
   crimsonBleed: number;
   throneVisible: boolean;
+  /** When C++17 4-bounce baked lightmaps & 3D L1 SH probes own Act I, skip Act I tube/slit voxel emission to prevent double-lighting! */
+  act1BakedActive?: boolean;
   actors: readonly RcActorOccluder[];
 }
 
@@ -333,6 +335,7 @@ export function createRadianceCascades3D(
   const uSphereGi = uniform(0.0);
   const uBloodEmitter = uniform(new THREE.Vector4(-1.8, 3.2, 0.0, 0.0)); // x, z, radius, crimsonBleed
   const uThroneVisible = uniform(1.0);
+  const uAct1EmissiveGain = uniform(1.0);
   const uBounceEnable = uniform(0.0); // 0 on first warmup clear, 1 on subsequent multi-bounce passes
 
   // Up to 6 dynamic moving actor capsule occluders (Justice Lady + 5 nearby cultists)
@@ -364,8 +367,11 @@ export function createRadianceCascades3D(
       .mul(uEclipseMix)
       .mul(act3SkyDim);
 
-    // Act I cold high-altitude night-sky trickle through open atrium slits
-    const act1SlitSky = vec3(0.025, 0.032, 0.042).mul(upperSky).mul(float(1.0).sub(uEclipseMix));
+    // Act I cold high-altitude night-sky trickle through open atrium slits (zeroed when baked GI owns Act I)
+    const act1SlitSky = vec3(0.025, 0.032, 0.042)
+      .mul(upperSky)
+      .mul(float(1.0).sub(uEclipseMix))
+      .mul(uAct1EmissiveGain);
 
     return eclipseSkyCol.add(act1SlitSky);
   };
@@ -497,7 +503,7 @@ export function createRadianceCascades3D(
     const tubeRel = wp.sub(vec3(-0.22, 5.05, -4.85));
     const tubeAlong = clamp(tubeRel.z, -1.05, 1.05);
     const tubeDist = length(vec3(tubeRel.x.sub(tubeAlong.mul(0.24)), tubeRel.y.sub(tubeAlong.mul(0.12)), tubeRel.z.sub(tubeAlong)));
-    const tubeGlow = exp(tubeDist.mul(tubeDist).mul(-1.9)).mul(uFluorescentK);
+    const tubeGlow = exp(tubeDist.mul(tubeDist).mul(-1.9)).mul(uFluorescentK).mul(uAct1EmissiveGain);
     const tubeEmissive = vec3(12.2, 12.9, 13.8).mul(tubeGlow);
 
     // Floor direct illumination pool beneath the overhead fluorescent spotlight so floor bounces real light up onto piers!
@@ -506,11 +512,14 @@ export function createRadianceCascades3D(
       .mul(smoothstep(5.4, 4.2, absX))
       .mul(floorOcc)
       .mul(uFluorescentK)
-      .mul(chamberPresence);
+      .mul(chamberPresence)
+      .mul(uAct1EmissiveGain);
     const spotBounceSeed = vec3(2.85, 3.00, 3.20).mul(spotFloorDirect);
 
     // 2. High Clerestory Light-Slits (x = ±4.52, y = 10.4..13.8m) -> cold slate-blue shafts!
-    const slitProx = smoothstep(0.95, 0.15, abs(absX.sub(float(4.52).add(expandX)))).mul(isSlitWindow);
+    const slitProx = smoothstep(0.95, 0.15, abs(absX.sub(float(4.52).add(expandX))))
+      .mul(isSlitWindow)
+      .mul(uAct1EmissiveGain);
     const slitEmissive = vec3(3.2, 3.8, 4.65).mul(slitProx).mul(chamberPresence);
 
     // 3. Unseen Sphere of the Universe (0.35, 1.62, -1.6) — restrained silver-halide pulse in Shots 03/06
@@ -830,6 +839,7 @@ export function createRadianceCascades3D(
       params.crimsonBleed,
     );
     uThroneVisible.value = params.throneVisible ? 1.0 : 0.0;
+    uAct1EmissiveGain.value = params.act1BakedActive ? 0.0 : 1.0;
 
     for (let i = 0; i < RC_MAX_ACTOR_OCCLUDERS; i++) {
       if (i < params.actors.length) {

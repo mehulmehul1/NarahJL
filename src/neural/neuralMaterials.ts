@@ -8,6 +8,8 @@ import {
   positionWorld,
   normalWorld,
   cameraPosition,
+  cameraViewMatrix,
+  transformDirection,
   vertexColor,
   color,
   float,
@@ -25,6 +27,7 @@ import {
   pow,
   exp,
   dot,
+  cross,
   normalize,
   fract,
   bumpMap,
@@ -54,6 +57,8 @@ import {
   type NtcLoadedMaterial,
 } from './ntcDecoder';
 import type { RadianceCascades3D } from './radianceCascades3D';
+import type { BakedGiBundle } from './bakedGi';
+import type { LightmapUvRect } from '../baking/corridorGeometry';
 import type { SlicedPbrSet } from '../assets';
 import type { FilmUniforms } from '../shaders';
 
@@ -556,9 +561,37 @@ function sampleTriplanarPbr(
 }
 
 /**
- * Shared Neural Frontier output router applied to EVERY film material:
- * - Mode 0 (`uDebugMode = 0`): Full PBR + Real-Time 3D Radiance Cascades indirect GI bounce!
- * - Mode 1 (`uDebugMode = 1`): Raw 3D Radiance Cascades GI Only (suppresses direct lights cleanly!)
+ * True 3-channel world-to-view normal perturbation combining decoded artist/NTC normals `(nx, ny, nz)`
+ * with fine height-field micro-bump derivatives (`bumpMap`) so macro close-ups & grazing chamber
+ * PMREM reflections stay tack-sharp across concrete, chiseled throne stone, hammered iron & charcoal skin!
+ */
+function buildTrueNormalViewNode(
+  tangentNormal3: Vec3Node,
+  heightScalar: FloatNode,
+  normalStrength: any,
+  microBumpStrength: any,
+): Vec3Node {
+  const wn = normalize(normalWorld);
+  const upRef = mix(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), smoothstep(0.86, 0.96, abs(wn.y)));
+  const T = normalize(cross(upRef, wn));
+  const B = normalize(cross(wn, T));
+  const perturbedWorld = normalize(
+    wn.add(T.mul(tangentNormal3.x.mul(normalStrength))).add(B.mul(tangentNormal3.y.mul(normalStrength))),
+  );
+  const trueViewN = normalize(transformDirection(perturbedWorld, cameraViewMatrix));
+  const bumpViewN = bumpMap(heightScalar, microBumpStrength);
+  return normalize(mix(trueViewN, bumpViewN as any, float(0.32)));
+}
+
+/**
+ * Shared Afterlight / Neural Frontier GI & Debug Router applied to EVERY film material:
+ * - Act I static architecture (`lightmap`): samples C++17 4-bounce path-traced HDR lightmaps (`lm_tube`, `lm_clerestory`).
+ * - Act I walkway/floor (`rect`): samples world-XZ mapped lightmap chart inside `1024x1024` atlas.
+ * - Dynamic sculpted props, iron & ANNY characters (`probes`): samples hardware-trilinear 3D L1 SH probe volume!
+ * - Act II/III & dynamic emitters (Unseen Sphere, 21.6m Volumetric Eclipse, Shot 10 Crimson Blood Pool):
+ *   seamlessly blends live 3D Voxel Radiance Cascades GI (`rc3d.sampleGI`)!
+ * - Mode 0 (`uDebugMode = 0`): Final Cinema PBR + 4-Bounce Baked GI + Dynamic 3D RC-GI!
+ * - Mode 1 (`uDebugMode = 1`): Raw Baked + Dynamic GI Only (suppresses direct lights cleanly!)
  * - Mode 2 (`uDebugMode = 2`): Decoded NTC / Surface Normals & Height Relief Inspector!
  */
 function applyFrontierGiAndDebug(
@@ -570,6 +603,13 @@ function applyFrontierGiAndDebug(
   rc3d: RadianceCascades3D | undefined,
   giScale = 1.65,
   albedoGiFloor = 0.22,
+  bakedOpts?: {
+    bakedGi?: BakedGiBundle | null;
+    mode?: 'lightmap' | 'probes' | 'rect';
+    rect?: LightmapUvRect;
+    bakedAlbedoScale?: number;
+    bakedGiFloor?: number;
+  },
 ): void {
   if (!u) {
     mat.colorNode = baseColorNode;
@@ -578,7 +618,21 @@ function applyFrontierGiAndDebug(
 
   const wp = positionWorld;
   const wn = normalize(normalWorld);
-  const rawGi = rc3d ? rc3d.sampleGI(wp, wn, u.uGiIntensity) : vec3(0.0, 0.0, 0.0);
+  const dynamicGi = rc3d ? rc3d.sampleGI(wp, wn, u.uGiIntensity) : vec3(0.0, 0.0, 0.0);
+
+  let bakedGiIrr: Vec3Node = vec3(0.0, 0.0, 0.0);
+  if (bakedOpts?.bakedGi) {
+    const bg = bakedOpts.bakedGi;
+    if (bakedOpts.mode === 'lightmap') {
+      bakedGiIrr = bg.sampleBakedLightmapGI(uv(1), u.uFluorescentK, u.uEclipseMix);
+    } else if (bakedOpts.mode === 'rect' && bakedOpts.rect) {
+      bakedGiIrr = bg.sampleBakedRectLightmapGI(wp, bakedOpts.rect, u.uFluorescentK, u.uEclipseMix);
+    } else {
+      bakedGiIrr = bg.sampleBakedProbeSH(wp, wn, u.uFluorescentK, u.uEclipseMix);
+    }
+  }
+
+  const totalRawGi = bakedGiIrr.add(dynamicGi);
 
   const isDebugGi = smoothstep(0.5, 0.9, u.uDebugMode).mul(
     float(1.0).sub(smoothstep(1.1, 1.5, u.uDebugMode)),
@@ -586,10 +640,16 @@ function applyFrontierGiAndDebug(
   const isDebugNtc = smoothstep(1.5, 1.9, u.uDebugMode);
   const isAnyDebug = clamp(isDebugGi.add(isDebugNtc), 0.0, 1.0);
 
-  const cinemaGi = rawGi
+  // Physically grounded diffuse irradiance product: baked 4-bounce GI preserves true ink-black shadows & crevices!
+  const bakedAlbScale = bakedOpts?.bakedAlbedoScale ?? 1.18;
+  const bakedFloor = bakedOpts?.bakedGiFloor ?? 0.012;
+  const bakedContrib = bakedGiIrr.mul(baseColorNode.mul(float(bakedAlbScale)).add(float(bakedFloor)));
+  const dynamicContrib = dynamicGi
     .mul(baseColorNode.mul(float(giScale)).add(float(albedoGiFloor)))
     .mul(u.uNeuralMix);
-  const giDebugVis = rawGi.mul(1.85);
+
+  const cinemaGi = bakedContrib.add(dynamicContrib);
+  const giDebugVis = totalRawGi.mul(0.85);
   const ntcDebugVis = debugNormalNode.mul(0.5).add(0.5).mul(mix(float(0.62), float(1.18), heightNode));
 
   mat.colorNode = mix(baseColorNode, vec3(0.0), isAnyDebug);
@@ -620,6 +680,10 @@ export function createHybridArchitectureMaterial(
     morphWithEclipse?: boolean;
     ntcMat?: NtcLoadedMaterial | null;
     rc3d?: RadianceCascades3D;
+    bakedGi?: BakedGiBundle | null;
+    bakedGiMode?: 'lightmap' | 'probes';
+    giScale?: number;
+    giAlbedoFloor?: number;
   } = {},
 ): THREE.MeshStandardNodeMaterial {
   const tintHex = options.tintHex ?? 0xb8bcc2;
@@ -703,10 +767,10 @@ export function createHybridArchitectureMaterial(
     // Base artist concrete albedo tinted + modulated by neural non-repeating macro-grime & cavity AO
     const baseCol = pbr.albedo.mul(color(tintHex)).mul(hybrid.albedoFactor).toVar();
 
-    // Preserve sculpted cavity vertex colors on brutalist_pillar_4x3.glb!
+    // Preserve sculpted cavity vertex colors on brutalist_pillar_4x3.glb without crushing mid-shaft stone relief!
     if (useVC) {
       const vc = vertexColor().rgb;
-      baseCol.mulAssign(mix(vec3(0.42), vc.mul(1.32), 0.74));
+      baseCol.mulAssign(mix(vec3(0.54), vc.mul(1.38), 0.66));
     }
 
     // Capillary moisture creep darkens pores & lower concrete into glossy wet basalt-slate
@@ -733,13 +797,36 @@ export function createHybridArchitectureMaterial(
   });
 
   const archCol = surfaceColor();
-  applyFrontierGiAndDebug(mat, archCol, pbr.normal, hybrid.heightCombined, u, options.rc3d, 1.65, 0.22);
+  applyFrontierGiAndDebug(
+    mat,
+    archCol,
+    pbr.normal,
+    hybrid.heightCombined,
+    u,
+    options.rc3d,
+    options.giScale ?? 1.65,
+    options.giAlbedoFloor ?? 0.22,
+    {
+      bakedGi: options.bakedGi,
+      mode: options.bakedGiMode ?? 'probes',
+      bakedAlbedoScale: 1.24,
+    },
+  );
   mat.roughnessNode = clamp(
-    mix(mix(hybrid.roughness, float(0.14), capillaryWet.mul(0.82)), float(0.58), kaayiMask.mul(0.45)),
-    0.12,
+    mix(
+      mix(hybrid.roughness.mul(1.08), float(0.11), capillaryWet.mul(0.88)),
+      float(0.62),
+      kaayiMask.mul(0.45),
+    ),
+    0.10,
     0.97,
   );
-  mat.normalNode = bumpMap(hybrid.heightCombined, float(bumpScale));
+  mat.normalNode = buildTrueNormalViewNode(
+    pbr.normal,
+    hybrid.heightCombined,
+    float(0.68),
+    float(bumpScale),
+  );
 
   if (dissolve) {
     // Crevice-first dissolution when Hybrid Neural is ON (`uNeuralMix = 1`); flat linear wash when Classic PBR (`0`)!
@@ -767,6 +854,7 @@ export function createHybridFissureWalkwayMaterial(
   u: FilmUniforms,
   rc3d?: RadianceCascades3D,
   walkwayNtc?: NtcLoadedMaterial | null,
+  bakedGi?: BakedGiBundle | null,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,
@@ -832,7 +920,12 @@ export function createHybridFissureWalkwayMaterial(
 
   const walkCol = walkwayColor();
   const bumpHeight = mix(hTex, float(0.12).add(fluidWave.mul(0.32).mul(u.uNeuralMix)), crackMask);
-  applyFrontierGiAndDebug(mat, walkCol, normTex, bumpHeight, u, rc3d, 1.55, 0.18);
+  applyFrontierGiAndDebug(mat, walkCol, normTex, bumpHeight, u, rc3d, 1.55, 0.18, {
+    bakedGi,
+    mode: 'rect',
+    rect: bakedGi?.meta.walkwayLightmapRect,
+    bakedAlbedoScale: 1.22,
+  });
   mat.roughnessNode = clamp(
     mix(mix(float(0.88), float(0.68), hTex), mix(float(0.44), float(0.36), u.uNeuralMix), crackMask),
     0.30,
@@ -862,15 +955,16 @@ export function createHybridSkinnedCharcoalMaterial(
     sheenRoughness?: number;
     ntcMat?: NtcLoadedMaterial | null;
     rc3d?: RadianceCascades3D;
+    bakedGi?: BakedGiBundle | null;
   } = {},
-): THREE.MeshStandardNodeMaterial {
+): THREE.MeshPhysicalNodeMaterial {
   const tintHex = options.tintHex ?? 0x3a3b40;
   const uvScale = options.uvScale ?? 2.35;
   const rimStrength = options.rimStrength ?? 0.36;
 
-  const mat = new THREE.MeshStandardNodeMaterial({
+  const mat = new THREE.MeshPhysicalNodeMaterial({
     roughness: options.sheenRoughness ?? 0.84,
-    metalness: 0.08,
+    metalness: 0.06,
   });
 
   // Strictly bind-pose rest coordinates -> 0.00% texture swimming on animated ANNY limbs!
@@ -896,7 +990,7 @@ export function createHybridSkinnedCharcoalMaterial(
   const charColor = Fn(() => {
     const viewDir = normalize(cameraPosition.sub(positionWorld));
     const N = normalize(normalWorld);
-    const fresnel = pow(float(1.0).sub(clamp(abs(dot(N, viewDir)), 0.0, 1.0)), 3.0);
+    const fresnel = pow(float(1.0).sub(clamp(abs(dot(N, viewDir)), 0.0, 1.0)), 2.8);
     const topRimMask = smoothstep(-0.22, 0.72, N.y).mul(0.68).add(0.32);
 
     const charLuma = dot(pbr.albedo, vec3(0.2126, 0.7152, 0.0722));
@@ -911,9 +1005,12 @@ export function createHybridSkinnedCharcoalMaterial(
       u.uNeuralMix,
     );
 
-    // Chiaroscuro top-lit rim + subtle damp brow/shoulder sheen shifting cold silver -> oxidized moss eclipse
-    // Dim green Eclipse rim during Act III crimson bleed so arterial red 3D RC-GI bounce dominates JL & Finisher!
-    const rimChamber = vec3(0.60, 0.64, 0.70).mul(u.uFluorescentK.mul(0.80).add(0.10));
+    // Warm sodium overhead + cold clerestory rim shifting to oxidized moss eclipse (dims in Act III for red GI!)
+    const rimChamber = mix(
+      vec3(0.48, 0.62, 0.76),
+      vec3(0.76, 0.66, 0.54),
+      smoothstep(-0.1, 0.75, N.y),
+    ).mul(u.uFluorescentK.mul(0.78).add(0.14));
     const rimEclipse = vec3(0.46, 0.70, 0.25)
       .mul(u.uOrbGlow.mul(0.95).add(0.24))
       .mul(float(1.0).sub(u.uCrimsonBleed.mul(0.88)));
@@ -924,14 +1021,28 @@ export function createHybridSkinnedCharcoalMaterial(
   });
 
   const charHeight = clamp(pbr.height.add(charNet.y.mul(0.16).mul(u.uNeuralMix)), 0.0, 1.0);
-  // Real 3D RC-GI wraps characters cleanly (including unmistakably visible arterial crimson blood bounce on Shot 10!)
-  applyFrontierGiAndDebug(mat, charColor(), pbr.normal, charHeight, u, options.rc3d, 1.85, 0.28);
+  // Real 4-bounce L1 SH probe GI (Act I) + 3D RC-GI (Act II/III & arterial crimson blood bounce on Shot 10!)
+  applyFrontierGiAndDebug(mat, charColor(), pbr.normal, charHeight, u, options.rc3d, 2.25, 0.36, {
+    bakedGi: options.bakedGi,
+    mode: 'probes',
+    bakedAlbedoScale: 1.62,
+    bakedGiFloor: 0.024,
+  });
   mat.roughnessNode = clamp(
-    mix(pbr.roughness, pbr.roughness.add(charNet.w.mul(0.14)).sub(0.05), u.uNeuralMix),
-    0.28,
-    0.96,
+    mix(pbr.roughness, pbr.roughness.add(charNet.w.mul(0.14)).sub(0.04), u.uNeuralMix),
+    0.34,
+    0.95,
   );
-  mat.normalNode = bumpMap(charHeight, mix(float(0.026), float(0.044), u.uNeuralMix));
+  // Subtle damp-brow / tear / collarbone sweat clearcoat catching the bespoke chamber PMREM!
+  const dampSkinMask = smoothstep(0.18, 0.85, restNorm.y).mul(smoothstep(0.36, 0.80, pbr.height));
+  mat.clearcoatNode = dampSkinMask.mul(0.20).mul(float(1.0).sub(u.uEclipseMix.mul(0.6)));
+  mat.clearcoatRoughnessNode = float(0.30);
+  mat.normalNode = buildTrueNormalViewNode(
+    pbr.normal,
+    charHeight,
+    mix(float(0.14), float(0.24), u.uNeuralMix),
+    mix(float(0.008), float(0.015), u.uNeuralMix),
+  );
   return mat;
 }
 
@@ -945,6 +1056,7 @@ export function createHybridSkinnedSaariMaterial(
   u: FilmUniforms,
   rc3d?: RadianceCascades3D,
   charcoalNtc?: NtcLoadedMaterial | null,
+  bakedGi?: BakedGiBundle | null,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     roughness: 0.88,
@@ -1010,7 +1122,12 @@ export function createHybridSkinnedSaariMaterial(
     0.0,
     1.0,
   );
-  applyFrontierGiAndDebug(mat, saariColor(), pbr.normal, saariHeight, u, rc3d, 1.25, 0.16);
+  applyFrontierGiAndDebug(mat, saariColor(), pbr.normal, saariHeight, u, rc3d, 1.55, 0.22, {
+    bakedGi,
+    mode: 'probes',
+    bakedAlbedoScale: 1.55,
+    bakedGiFloor: 0.018,
+  });
   mat.roughnessNode = clamp(
     mix(pbr.roughness, mix(pbr.roughness, float(0.52), foldWave.mul(0.36).add(silkNet.w.mul(0.12))), u.uNeuralMix),
     0.46,
@@ -1032,6 +1149,7 @@ export function createNeuralForgedIronMaterial(
     bumpScale?: number;
     uniforms?: FilmUniforms;
     rc3d?: RadianceCascades3D;
+    bakedGi?: BakedGiBundle | null;
   } = {},
 ): THREE.MeshStandardNodeMaterial {
   const baseHex = options.baseHex ?? 0x524a44;
@@ -1049,38 +1167,66 @@ export function createNeuralForgedIronMaterial(
   const rustMask = smoothstep(0.58, 0.88, neural.z).mul(nMix);
 
   const plainCol = color(baseHex);
-  const hybridCol = mix(plainCol, color(rustHex), rustMask.mul(0.58)).mul(mix(float(1.0), neural.x.mul(neural.w), nMix));
-  applyFrontierGiAndDebug(mat, hybridCol, normalize(normalWorld), neural.y, options.uniforms, options.rc3d, 1.25, 0.18);
+  const hybridCol = mix(plainCol, color(rustHex), rustMask.mul(0.66)).mul(mix(float(1.0), neural.x.mul(neural.w), nMix));
+  applyFrontierGiAndDebug(mat, hybridCol, normalize(normalWorld), neural.y, options.uniforms, options.rc3d, 1.25, 0.18, {
+    bakedGi: options.bakedGi,
+    mode: 'probes',
+    bakedAlbedoScale: 1.28,
+  });
+  // Wide specular separation: glossy hammered rose-head bevels (0.16) vs rough oxidized rust pits (0.88)!
   mat.roughnessNode = clamp(
-    mix(float(0.36), mix(neural.z.mul(0.58), float(0.82), rustMask), nMix),
-    0.18,
-    0.92,
+    mix(float(0.28), mix(neural.z.mul(0.46), float(0.88), rustMask), nMix),
+    0.16,
+    0.94,
   );
-  mat.metalnessNode = clamp(mix(float(metalness), float(0.24), rustMask), 0.18, 0.95);
-  mat.normalNode = bumpMap(neural.y, float(bumpScale).mul(nMix));
+  mat.metalnessNode = clamp(mix(float(Math.min(0.94, metalness + 0.05)), float(0.18), rustMask), 0.14, 0.96);
+  mat.normalNode = bumpMap(neural.y, float(bumpScale * 1.35).mul(nMix));
   return mat;
 }
 
 // ============================================================================
-// 6. BLACK PATTI BLINDFOLD, WET CHEEK TEARS & SPLINTERED WOOD
+// 6. SCULPTED FOLDED BLACK PATTI BLINDFOLD, WET CHEEK TEARS & SPLINTERED WOOD
 // ============================================================================
 export function createNeuralBlackPattiMaterial(
   u?: FilmUniforms,
   rc3d?: RadianceCascades3D,
-): THREE.MeshStandardNodeMaterial {
+  bakedGi?: BakedGiBundle | null,
+): THREE.MeshPhysicalNodeMaterial {
   const nMix: FloatNode = u ? u.uNeuralMix : float(1.0);
-  const mat = new THREE.MeshStandardNodeMaterial({
+  const mat = new THREE.MeshPhysicalNodeMaterial({
     roughness: 0.92,
     metalness: 0.02,
     side: THREE.DoubleSide,
   });
 
+  const pUv = uv();
+  const vCentered = pUv.y.sub(0.5);
+  // 3 overlapping folded cotton pleat bands + stitched rolled hem grooves + coarse raw-cotton twill weave!
+  const pleatWave = sin(vCentered.mul(16.5).add(sin(pUv.x.mul(18.0)).mul(0.55))).mul(0.5).add(0.5);
+  const hemGroove = smoothstep(0.32, 0.42, abs(vCentered)).mul(float(1.0).sub(smoothstep(0.43, 0.50, abs(vCentered))));
+  const twillWeave = sin(pUv.x.mul(320.0).add(pUv.y.mul(85.0))).mul(sin(pUv.y.mul(220.0))).mul(0.5).add(0.5);
+
   const neural = evalNeuralMaterial3D(positionLocal.mul(2.4), normalize(normalWorld), NEURAL_SAARI_FABRIC);
-  const threadWeave = sin(positionLocal.x.mul(260.0)).mul(sin(positionLocal.y.mul(260.0))).mul(0.08).add(0.92);
-  const pattiCol = vec3(0.009, 0.009, 0.011).mul(mix(float(1.0), neural.x.mul(threadWeave), nMix));
-  applyFrontierGiAndDebug(mat, pattiCol, normalize(normalWorld), neural.y, u, rc3d, 0.35, 0.03);
-  mat.roughnessNode = clamp(mix(float(0.92), neural.z, nMix), 0.78, 0.97);
-  mat.normalNode = bumpMap(neural.y, float(0.014).mul(nMix));
+  const foldShade = mix(float(0.68), float(1.18), pleatWave).mul(float(1.0).sub(hemGroove.mul(0.22)));
+  const pattiCol = vec3(0.011, 0.010, 0.011)
+    .mul(foldShade)
+    .mul(mix(float(1.0), neural.x.mul(twillWeave.mul(0.18).add(0.86)), nMix));
+
+  const pattiHeight = clamp(
+    pleatWave.mul(0.38).add(hemGroove.mul(0.20)).add(twillWeave.mul(0.22)).add(neural.y.mul(0.20)),
+    0.0,
+    1.0,
+  );
+  applyFrontierGiAndDebug(mat, pattiCol, normalize(normalWorld), pattiHeight, u, rc3d, 0.35, 0.03, {
+    bakedGi,
+    mode: 'probes',
+    bakedAlbedoScale: 0.95,
+    bakedGiFloor: 0.008,
+  });
+  mat.roughnessNode = clamp(mix(float(0.96), float(0.84), pleatWave.mul(0.55).add(twillWeave.mul(0.45))), 0.82, 0.98);
+  mat.sheenNode = vec3(0.085, 0.080, 0.075);
+  mat.sheenRoughnessNode = float(0.88);
+  mat.normalNode = bumpMap(pattiHeight, float(0.018));
   return mat;
 }
 
@@ -1108,6 +1254,7 @@ export function createNeuralWetTearMaterial(u: FilmUniforms): THREE.MeshStandard
 export function createNeuralSplinteredWoodMaterial(
   u?: FilmUniforms,
   rc3d?: RadianceCascades3D,
+  bakedGi?: BakedGiBundle | null,
 ): THREE.MeshStandardNodeMaterial {
   const nMix: FloatNode = u ? u.uNeuralMix : float(1.0);
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -1118,7 +1265,11 @@ export function createNeuralSplinteredWoodMaterial(
   const stretched = vec3(positionLocal.x.mul(3.5), positionLocal.y.mul(0.45), positionLocal.z.mul(3.5));
   const neural = evalNeuralMaterial3D(stretched, normalize(normalWorld), NEURAL_SPLINTERED_WOOD);
   const woodCol = color(0x3e3024).mul(mix(float(1.0), neural.x.mul(neural.w), nMix));
-  applyFrontierGiAndDebug(mat, woodCol, normalize(normalWorld), neural.y, u, rc3d, 1.45, 0.18);
+  applyFrontierGiAndDebug(mat, woodCol, normalize(normalWorld), neural.y, u, rc3d, 1.45, 0.18, {
+    bakedGi,
+    mode: 'probes',
+    bakedAlbedoScale: 1.15,
+  });
   mat.roughnessNode = clamp(mix(float(0.92), neural.z, nMix), 0.72, 0.96);
   mat.normalNode = bumpMap(neural.y, float(0.035).mul(nMix));
   return mat;

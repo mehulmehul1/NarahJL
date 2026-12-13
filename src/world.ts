@@ -1,10 +1,10 @@
 import * as THREE from 'three/webgpu';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { AssetManifest } from './assets';
 import {
   type FilmUniforms,
   createMirrorFloorMaterial,
   createVolumetricConeMaterial,
+  createTubeHalationMaterial,
   createClerestoryShaftMaterial,
   createHazeLayerMaterial,
 } from './shaders';
@@ -26,6 +26,7 @@ import {
 } from './neural/pixelNetOptics';
 import type { HandwiredNeuralFluid } from './neural/handwiredFluid';
 import type { RadianceCascades3D } from './neural/radianceCascades3D';
+import { buildBrutalistCorridorGeometry } from './baking/corridorGeometry';
 import { HAMMER_STRIKES, type WorldTimelineState } from './timeline';
 
 export interface FilmWorld {
@@ -103,6 +104,152 @@ function hash01(seed: number): number {
   return s - Math.floor(s);
 }
 
+/**
+ * Build a bespoke procedural Brutalist Chamber reflection scene matching the real cathedral:
+ * - Crooked warm aged sodium-ivory overhead tube strip (`y = +5.2m`)
+ * - Flanking high cold slate-cyan clerestory light-slits (`x = ±6.8m, y = +5.4m`)
+ * - Dark wet slate floor bounce & oxidized rust-iron side accents
+ * Pre-filtered via `PMREMGenerator` so every wet concrete ridge, hammered nail head,
+ * kada, rebar rod, and cheek tear reflects the true chamber instead of generic white softboxes!
+ */
+function createBrutalistChamberEnvScene(): THREE.Scene {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x050608);
+
+  // Dark matte brutalist enclosure shell
+  const shell = new THREE.Mesh(
+    new THREE.BoxGeometry(16, 14, 28),
+    new THREE.MeshBasicMaterial({ color: 0x0a0d11, side: THREE.BackSide }),
+  );
+  envScene.add(shell);
+
+  // Wet floor mirror reflection strip directly below the crooked sodium tube
+  const floorBounce = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.5, 16.0),
+    new THREE.MeshBasicMaterial({ color: 0x3b2d1f }),
+  );
+  floorBounce.rotation.x = -Math.PI / 2;
+  floorBounce.position.set(0, -6.9, 0);
+  envScene.add(floorBounce);
+
+  // Crooked warm aged sodium-ivory overhead fluorescent tube strip (HDR > 1.0!)
+  const warmTubeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  warmTubeMat.color.setRGB(5.8, 4.6, 3.3);
+  const warmTube = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 6.2), warmTubeMat);
+  warmTube.position.set(-0.25, 5.2, -1.5);
+  warmTube.rotation.set(0.08, 0.34, -0.22);
+  envScene.add(warmTube);
+
+  // Soft warm halation ceiling bounce panel directly above the tube
+  const warmBounceMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  warmBounceMat.color.setRGB(1.45, 1.12, 0.82);
+  const warmBounce = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 8.5), warmBounceMat);
+  warmBounce.rotation.x = Math.PI / 2;
+  warmBounce.position.set(0, 6.85, -1.5);
+  envScene.add(warmBounce);
+
+  // High cold slate-cyan clerestory slits along both upper side walls
+  const coldSlitMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  coldSlitMat.color.setRGB(1.45, 2.25, 3.35);
+  for (const side of [-1, 1] as const) {
+    for (let i = 0; i < 4; i++) {
+      const z = -9.0 + i * 6.0;
+      const slit = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 3.2), coldSlitMat);
+      slit.position.set(side * 7.85, 3.6, z);
+      slit.rotation.y = -side * (Math.PI / 2);
+      envScene.add(slit);
+    }
+    // Restrained warm oxidized rust grazing accent on lower flanking piers
+    const rustStrip = new THREE.Mesh(
+      new THREE.PlaneGeometry(18.0, 2.2),
+      new THREE.MeshBasicMaterial({ color: 0x261812 }),
+    );
+    rustStrip.position.set(side * 7.8, -3.8, 0);
+    rustStrip.rotation.y = -side * (Math.PI / 2);
+    envScene.add(rustStrip);
+  }
+
+  return envScene;
+}
+
+/**
+ * Chiseled multi-part brutalist stone & forged iron architectural details mounted around
+ * the monolith throne so Shots 01, 02 & 04 read with crisp chiseled stone strata,
+ * chamfered fracture bevels, mortar grooves, and rusted iron tie-rings!
+ */
+function buildChiseledStoneSlab(w: number, h: number, d: number, seed: number): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(w, h, d, 3, 2, 3);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Subtle chiseled chamfer & hand-hewn stone spall perturbation so edges never read as raw primitives
+    const n1 = Math.sin(x * 13.7 + y * 9.3 + z * 11.1 + seed) * 0.012;
+    const n2 = Math.cos(x * 7.9 - y * 15.1 + z * 8.4 + seed * 1.7) * 0.009;
+    const edgePull = (Math.abs(x) / Math.max(w * 0.5, 0.01) > 0.85 && Math.abs(y) / Math.max(h * 0.5, 0.01) > 0.85) ? 0.94 : 1.0;
+    pos.setXYZ(i, x * edgePull + n1, y * edgePull + n2 * 0.7, z * edgePull + n2);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildChiseledThroneDetails(
+  stoneMat: THREE.Material,
+  ironMat: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'ChiseledThroneDetails';
+
+  // 1. Hand-hewn fractured plinth spalls & stepped base slabs tightly hugging the lower dais (`y = 0.14..0.44`)
+  //    using the SAME probe-lit `throneStoneTriplanarMat` (zero uv1 mismatch, blends organically with throne_monolith.glb!)
+  const baseSpalls: readonly [number, number, number, number, number, number, number][] = [
+    [-0.68, 0.22, 0.36, 0.42, 0.18, 0.34, 0.14],
+    [0.66, 0.24, 0.32, 0.40, 0.22, 0.36, -0.11],
+    [0.0, 0.18, 0.58, 1.18, 0.11, 0.24, 0.02],
+    [-0.84, 0.34, -0.06, 0.26, 0.40, 0.56, -0.06],
+    [0.84, 0.36, -0.08, 0.28, 0.44, 0.54, 0.07],
+  ];
+  for (let i = 0; i < baseSpalls.length; i++) {
+    const [x, y, z, w, h, d, ry] = baseSpalls[i];
+    const slab = new THREE.Mesh(buildChiseledStoneSlab(w, h, d, i * 3.1 + 1.0), stoneMat);
+    slab.position.set(x, y, z);
+    slab.rotation.y = ry;
+    g.add(slab);
+  }
+
+  // 2. Recessed forged rusted iron tie-rings & heavy bolted anchor brackets embedded into the monolith flanks
+  const ringMounts: readonly [number, number, number, number][] = [
+    [-0.64, 0.46, 0.46, 0.0],
+    [0.64, 0.48, 0.44, 0.0],
+    [-0.82, 0.64, -0.10, -Math.PI / 2],
+    [0.82, 0.66, -0.12, Math.PI / 2],
+  ];
+  const plateGeo = new THREE.BoxGeometry(0.13, 0.15, 0.032);
+  const boltGeo = new THREE.BoxGeometry(0.022, 0.022, 0.044);
+  const ringGeo = new THREE.TorusGeometry(0.064, 0.012, 8, 18);
+  for (const [x, y, z, rotY] of ringMounts) {
+    const mount = new THREE.Group();
+    mount.position.set(x, y, z);
+    mount.rotation.y = rotY;
+    mount.add(new THREE.Mesh(plateGeo, ironMat));
+    for (const bx of [-0.042, 0.042]) {
+      for (const by of [-0.048, 0.048]) {
+        const bolt = new THREE.Mesh(boltGeo, ironMat);
+        bolt.position.set(bx, by, 0.011);
+        mount.add(bolt);
+      }
+    }
+    const ring = new THREE.Mesh(ringGeo, ironMat);
+    ring.position.set(0, -0.052, 0.038);
+    ring.rotation.x = 0.24;
+    mount.add(ring);
+    g.add(mount);
+  }
+
+  return g;
+}
+
 export function createFilmWorld(
   scene: THREE.Scene,
   renderer: THREE.WebGPURenderer,
@@ -112,19 +259,21 @@ export function createFilmWorld(
   rc3d: RadianceCascades3D,
   isSoftwareGl: boolean,
 ): FilmWorld {
-  // Subtle dark studio environment so forged iron nails, wet tears, and taraazoo glint cleanly
+  // Bespoke Brutalist Chamber PMREM reflection probe matching crooked sodium tube & cold clerestory slits!
+  let chamberEnvTex: THREE.Texture | null = null;
   try {
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    scene.environmentIntensity = 0.14;
+    const envScene = createBrutalistChamberEnvScene();
+    chamberEnvTex = pmrem.fromScene(envScene, 0.035).texture;
+    scene.environment = chamberEnvTex;
+    scene.environmentIntensity = 0.56;
     pmrem.dispose();
   } catch {
     // Graceful skip if PMREM unsupported on backend
   }
 
-  scene.background = new THREE.Color(0x020203);
-  scene.fog = new THREE.FogExp2(0x030304, 0.028);
+  scene.background = new THREE.Color(0x030406);
+  scene.fog = new THREE.FogExp2(0x050709, 0.022);
 
   const chamberGroup = new THREE.Group();
   chamberGroup.name = 'SteppedBrutalistCathedral';
@@ -136,13 +285,19 @@ export function createFilmWorld(
   chamberGroup.add(leftHallWing, rightHallWing, ceilingGroup);
 
   // ============================================================================
-  // HYBRID NEURAL-GUIDED PBR ARCHITECTURE MATERIALS
-  // Real artist PNG PBR maps fed INTO per-pixel MLPs + live handwiredFluid capillary coupling!
+  // HYBRID NEURAL-GUIDED PBR + 4-BOUNCE PATH-TRACED BAKED GI MATERIALS
+  // Static UV1-packed concrete samples `lm_tube` & `lm_clerestory`; sculpted piers,
+  // throne monolith, iron hardware & actors sample the 32x20x64 3D L1 SH probe volume!
   // ============================================================================
   const ntcWall = assets.ntc?.materials.wallConcrete;
   const ntcThrone = assets.ntc?.materials.throneStone;
   const ntcWalkway = assets.ntc?.materials.walkwayFissure;
   const ntcFloor = assets.ntc?.materials.floorGrit;
+  const bakedGi = assets.bakedGi;
+  const hasBakedGi = Boolean(bakedGi);
+
+  // Build shared dense brutalist micro-architecture matching the C++17 baker bit-for-bit!
+  const corridor = buildBrutalistCorridorGeometry();
 
   const pillarTriplanarMat = createHybridArchitectureMaterial(
     assets.pbr.wallConcrete,
@@ -158,6 +313,8 @@ export function createFilmWorld(
       dissolveWithEclipse: true,
       ntcMat: ntcWall,
       rc3d,
+      bakedGi,
+      bakedGiMode: 'probes',
     },
   );
 
@@ -167,7 +324,7 @@ export function createFilmWorld(
     neuralFluid,
     uniforms,
     {
-      tintHex: 0xa4aab2,
+      tintHex: 0xa8aeb6,
       uvScale: 0.30,
       useVertexColor: false,
       bumpScale: 0.056,
@@ -175,6 +332,8 @@ export function createFilmWorld(
       dissolveWithEclipse: true,
       ntcMat: ntcWall,
       rc3d,
+      bakedGi,
+      bakedGiMode: 'lightmap',
     },
   );
 
@@ -184,7 +343,7 @@ export function createFilmWorld(
     neuralFluid,
     uniforms,
     {
-      tintHex: 0xb0b6be,
+      tintHex: 0xb2b8c0,
       uvScale: 0.28,
       useVertexColor: false,
       bumpScale: 0.052,
@@ -192,6 +351,8 @@ export function createFilmWorld(
       dissolveWithEclipse: true,
       ntcMat: ntcWall,
       rc3d,
+      bakedGi,
+      bakedGiMode: 'lightmap',
     },
   );
 
@@ -201,7 +362,7 @@ export function createFilmWorld(
     neuralFluid,
     uniforms,
     {
-      tintHex: 0xa0a4aa,
+      tintHex: 0xa4a8ae,
       uvScale: 0.65,
       useVertexColor: false,
       bumpScale: 0.064,
@@ -210,6 +371,8 @@ export function createFilmWorld(
       morphWithEclipse: true,
       ntcMat: ntcThrone,
       rc3d,
+      bakedGi,
+      bakedGiMode: 'probes',
     },
   );
 
@@ -219,7 +382,7 @@ export function createFilmWorld(
     neuralFluid,
     uniforms,
     {
-      tintHex: 0x72767c,
+      tintHex: 0x7a7e84,
       uvScale: 0.48,
       useVertexColor: false,
       bumpScale: 0.050,
@@ -227,6 +390,8 @@ export function createFilmWorld(
       dissolveWithEclipse: true,
       ntcMat: ntcThrone,
       rc3d,
+      bakedGi,
+      bakedGiMode: 'lightmap',
     },
   );
 
@@ -236,7 +401,7 @@ export function createFilmWorld(
     neuralFluid,
     uniforms,
     {
-      tintHex: 0x484b50,
+      tintHex: 0x52565c,
       uvScale: 0.26,
       useVertexColor: false,
       bumpScale: 0.048,
@@ -245,6 +410,8 @@ export function createFilmWorld(
       morphWithEclipse: true,
       ntcMat: ntcWall,
       rc3d,
+      bakedGi,
+      bakedGiMode: 'lightmap',
     },
   );
 
@@ -254,7 +421,7 @@ export function createFilmWorld(
     neuralFluid,
     uniforms,
     {
-      tintHex: 0x525c54,
+      tintHex: 0x1a221b,
       uvScale: 0.32,
       useVertexColor: true,
       bumpScale: 0.060,
@@ -263,20 +430,25 @@ export function createFilmWorld(
       morphWithEclipse: true,
       ntcMat: ntcWall,
       rc3d,
+      bakedGi,
+      bakedGiMode: 'probes',
+      giScale: 0.55,
+      giAlbedoFloor: 0.025,
     },
   );
 
   const rustedIronMat = createNeuralForgedIronMaterial({
-    baseHex: 0x26201c,
-    rustTintHex: 0x2e1a12,
-    metalness: 0.78,
+    baseHex: 0x2c2520,
+    rustTintHex: 0x361e14,
+    metalness: 0.80,
     bumpScale: 0.025,
     uniforms,
     rc3d,
+    bakedGi,
   });
 
   // ============================================================================
-  // 1. LIVE TSL PLANAR REFLECTOR + `handwired` NEURAL FLUID + NTC/HYBRID GRIT + 3D RC-GI FLOOR
+  // 1. LIVE TSL PLANAR REFLECTOR + `handwired` NEURAL FLUID + BAKED LIGHTMAP FLOOR
   // ============================================================================
   const { material: mirrorFloorMat, reflectorTarget } = createMirrorFloorMaterial(
     assets.pbr.floorGrit,
@@ -285,6 +457,7 @@ export function createFilmWorld(
     isSoftwareGl,
     rc3d,
     ntcFloor,
+    bakedGi,
   );
   const mirrorFloor = new THREE.Mesh(new THREE.PlaneGeometry(340, 340, 1, 1), mirrorFloorMat);
   mirrorFloor.rotation.x = -Math.PI / 2;
@@ -297,7 +470,7 @@ export function createFilmWorld(
   scene.add(reflectorTarget);
 
   // ============================================================================
-  // 2. CENTRAL RAISED FISSURE WALKWAY (NTC/Real 06_walkway_fissure_* + Live Fluid + 3D RC-GI!)
+  // 2. CENTRAL RAISED FISSURE WALKWAY + SEGMENTED CURBS, GRATES & RUBBLE
   // ============================================================================
   const walkwayGeo = new THREE.PlaneGeometry(2.38, 26.0, 48, 140);
   walkwayGeo.rotateX(-Math.PI / 2);
@@ -307,38 +480,36 @@ export function createFilmWorld(
     uniforms,
     rc3d,
     ntcWalkway,
+    bakedGi,
   );
   const fissureWalkway = new THREE.Mesh(walkwayGeo, walkwayMat);
-  // Placed at y = 0.105m so full -0.095m crack displacement stays cleanly at y = +0.010m above y = 0 mirror floor!
   fissureWalkway.position.set(0, 0.105, 7.0);
   fissureWalkway.receiveShadow = !isSoftwareGl;
   scene.add(fissureWalkway);
 
-  const curbGeo = new THREE.BoxGeometry(0.14, 0.115, 26.0);
-  const leftCurb = new THREE.Mesh(curbGeo, wallConcreteTriplanarMat);
-  leftCurb.position.set(-1.24, 0.058, 7.0);
-  const rightCurb = new THREE.Mesh(curbGeo, wallConcreteTriplanarMat);
-  rightCurb.position.set(1.24, 0.058, 7.0);
-  chamberGroup.add(leftCurb, rightCurb);
+  // Dense UV1-baked chamber floor details (2-step chamfered curbs, back bulkheads, broken rubble) + iron drainage grates & stray nails
+  const chamberStaticMesh = new THREE.Mesh(
+    corridor.geometries.chamberStaticConcrete,
+    wallConcreteTriplanarMat,
+  );
+  chamberStaticMesh.receiveShadow = !isSoftwareGl;
+  const chamberIronMesh = new THREE.Mesh(corridor.geometries.chamberIron, rustedIronMat);
+  chamberIronMesh.castShadow = !isSoftwareGl;
+  chamberIronMesh.receiveShadow = !isSoftwareGl;
+  chamberGroup.add(chamberStaticMesh, chamberIronMesh);
 
   // ============================================================================
-  // 3. STEPPED BRUTALIST DAIS & MONOLITH STONE THRONE (Refinement #4)
+  // 3. STEPPED CHAMFERED BRUTALIST DAIS & MONOLITH STONE THRONE
   // ============================================================================
   const throneGroup = new THREE.Group();
   throneGroup.position.set(0, 0, -5.5);
 
-  // Low stepped concrete plinth so Justice Lady sits solidly & descends cleanly to y = 0
-  const daisLower = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.06, 3.2), daisStoneTriplanarMat);
-  daisLower.position.set(0, 0.03, 0.12);
-  daisLower.receiveShadow = !isSoftwareGl;
-  const daisUpper = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.08, 2.1), daisStoneTriplanarMat);
-  daisUpper.position.set(0, 0.10, -0.22);
-  daisUpper.receiveShadow = !isSoftwareGl;
-  throneGroup.add(daisLower, daisUpper);
+  const daisMesh = new THREE.Mesh(corridor.geometries.daisConcrete, daisStoneTriplanarMat);
+  daisMesh.receiveShadow = !isSoftwareGl;
+  throneGroup.add(daisMesh);
 
   if (assets.props.throne) {
     const throneClone = assets.props.throne.clone(true);
-    // Original GLB is 1.2m tall; positioned slightly behind Justice Lady's seated hips at z = -5.12m
     throneClone.scale.set(1.52, 1.38, 1.42);
     throneClone.position.set(0, 0.14, -0.22);
     throneClone.traverse((child) => {
@@ -356,8 +527,21 @@ export function createFilmWorld(
     throneGroup.add(fallbackThrone);
   }
 
+  // Augment monolith throne with chiseled stepped stone strata, fractured bevels & bolted iron tie-rings
+  const chiseledThroneDetails = buildChiseledThroneDetails(
+    throneStoneTriplanarMat,
+    rustedIronMat,
+  );
+  chiseledThroneDetails.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      child.castShadow = !isSoftwareGl;
+      child.receiveShadow = !isSoftwareGl;
+    }
+  });
+  throneGroup.add(chiseledThroneDetails);
+
   // Soft analytic radial contact shadow under the dais (zero CanvasTexture!)
-  const throneShadowMat = createAnalyticRadialShadowMaterial(0.82);
+  const throneShadowMat = createAnalyticRadialShadowMaterial(0.76);
   const throneShadow = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 4.6), throneShadowMat);
   throneShadow.rotation.x = -Math.PI / 2;
   throneShadow.position.set(0, 0.01, -0.05);
@@ -405,103 +589,30 @@ export function createFilmWorld(
   leftHallWing.add(leftPillars);
   rightHallWing.add(rightPillars);
 
-  // Outer perimeter brutalist alcove walls (velvet black chiaroscuro alcoves behind piers)
-  const outerWallGeo = new THREE.BoxGeometry(0.9, 6.2, 108.0);
-  const leftOuterWall = new THREE.Mesh(outerWallGeo, wallConcreteTriplanarMat);
-  leftOuterWall.position.set(-11.2, 3.1, 14.0);
-  const rightOuterWall = new THREE.Mesh(outerWallGeo, wallConcreteTriplanarMat);
-  rightOuterWall.position.set(11.2, 3.1, 14.0);
-  leftHallWing.add(leftOuterWall);
-  rightHallWing.add(rightOuterWall);
+  // Dense UV1-baked left/right brutalist micro-architecture (board-formed walls, damp plinths,
+  // haunched pier corbels, coffered 5.8m soffits, atrium ledges, bolted cages, conduits & rebar!)
+  const leftWingConcreteMesh = new THREE.Mesh(
+    corridor.geometries.leftWingConcrete,
+    wallConcreteTriplanarMat,
+  );
+  leftWingConcreteMesh.receiveShadow = !isSoftwareGl;
+  const rightWingConcreteMesh = new THREE.Mesh(
+    corridor.geometries.rightWingConcrete,
+    wallConcreteTriplanarMat,
+  );
+  rightWingConcreteMesh.receiveShadow = !isSoftwareGl;
 
-  // LOW OPPRESSIVE 5.8m SIDE-AISLE SOFFITS (x = ±4.55m .. ±11.5m)
-  // Preserves Painting 1's low suffocating horizontal bunker ceiling on both sides of the frame!
-  const soffitGeo = new THREE.BoxGeometry(7.2, 0.55, 108.0);
-  const leftSoffit = new THREE.Mesh(soffitGeo, wallConcreteTriplanarMat);
-  leftSoffit.position.set(-8.15, 5.82, 14.0);
-  const rightSoffit = new THREE.Mesh(soffitGeo, wallConcreteTriplanarMat);
-  rightSoffit.position.set(8.15, 5.82, 14.0);
-  leftHallWing.add(leftSoffit);
-  rightHallWing.add(rightSoffit);
+  const leftWingIronMesh = new THREE.Mesh(corridor.geometries.leftWingIron, rustedIronMat);
+  const rightWingIronMesh = new THREE.Mesh(corridor.geometries.rightWingIron, rustedIronMat);
+  leftHallWing.add(leftWingConcreteMesh, leftWingIronMesh);
+  rightHallWing.add(rightWingConcreteMesh, rightWingIronMesh);
 
-  // Symmetrical rows of dead fluorescent cages & concrete drop-beams underneath the low 5.8m soffits
-  const sideRibGeo = new THREE.BoxGeometry(6.8, 0.42, 0.48);
-  const leftSideRibs = new THREE.InstancedMesh(sideRibGeo, wallConcreteTriplanarMat, rowsAlongZ);
-  const rightSideRibs = new THREE.InstancedMesh(sideRibGeo, wallConcreteTriplanarMat, rowsAlongZ);
-  const cageGeo = new THREE.BoxGeometry(0.18, 0.09, 1.85);
-  const deadCageMat = createNeuralForgedIronMaterial({
-    baseHex: 0x242628,
-    rustTintHex: 0x201815,
-    metalness: 0.68,
-    bumpScale: 0.018,
-    uniforms,
-    rc3d,
-  });
-  const leftCages = new THREE.InstancedMesh(cageGeo, deadCageMat, rowsAlongZ);
-  const rightCages = new THREE.InstancedMesh(cageGeo, deadCageMat, rowsAlongZ);
-
-  for (let i = 0; i < rowsAlongZ; i++) {
-    const z = -34 + i * 4.85;
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-
-    dummy.position.set(-7.95, 5.42, z);
-    dummy.updateMatrix();
-    leftSideRibs.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(7.95, 5.42, z);
-    dummy.updateMatrix();
-    rightSideRibs.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(-5.05, 5.46, z + 1.4);
-    dummy.updateMatrix();
-    leftCages.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(5.05, 5.46, z + 1.4);
-    dummy.updateMatrix();
-    rightCages.setMatrixAt(i, dummy.matrix);
-  }
-  leftSideRibs.instanceMatrix.needsUpdate = true;
-  rightSideRibs.instanceMatrix.needsUpdate = true;
-  leftCages.instanceMatrix.needsUpdate = true;
-  rightCages.instanceMatrix.needsUpdate = true;
-  leftSideRibs.computeBoundingSphere();
-  rightSideRibs.computeBoundingSphere();
-  leftCages.computeBoundingSphere();
-  rightCages.computeBoundingSphere();
-  leftHallWing.add(leftSideRibs, leftCages);
-  rightHallWing.add(rightSideRibs, rightCages);
-
-  // SOARING 15.5m CENTRAL RECESSED CONCRETE LIGHT-WELL CHASM (x = -4.55m .. +4.55m)
-  const chasmWallGeo = new THREE.BoxGeometry(0.65, 9.8, 108.0);
-  const leftChasmWall = new THREE.Mesh(chasmWallGeo, atriumWallTriplanarMat);
-  leftChasmWall.position.set(-4.88, 10.75, 14.0);
-  const rightChasmWall = new THREE.Mesh(chasmWallGeo, atriumWallTriplanarMat);
-  rightChasmWall.position.set(4.88, 10.75, 14.0);
-  leftHallWing.add(leftChasmWall);
-  rightHallWing.add(rightChasmWall);
-
-  // High atrium roof slab at y = 15.6m + monumental concrete transverse ribs at y = 15.0m
-  const atriumCeilingSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(10.6, 0.65, 108.0),
+  // High 15.6m atrium roof slab + stepped monumental concrete transverse ceiling ribs (UV1-baked!)
+  const atriumCeilingMesh = new THREE.Mesh(
+    corridor.geometries.ceilingConcrete,
     atriumWallTriplanarMat,
   );
-  atriumCeilingSlab.position.set(0, 15.65, 14.0);
-  ceilingGroup.add(atriumCeilingSlab);
-
-  const atriumRibGeo = new THREE.BoxGeometry(9.4, 0.56, 0.52);
-  const atriumRibs = new THREE.InstancedMesh(atriumRibGeo, atriumWallTriplanarMat, rowsAlongZ);
-  for (let i = 0; i < rowsAlongZ; i++) {
-    const z = -34 + i * 4.85;
-    dummy.position.set(0, 15.05, z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    atriumRibs.setMatrixAt(i, dummy.matrix);
-  }
-  atriumRibs.instanceMatrix.needsUpdate = true;
-  atriumRibs.computeBoundingSphere();
-  ceilingGroup.add(atriumRibs);
+  ceilingGroup.add(atriumCeilingMesh);
 
   // UNREACHABLE HIGH CLERESTORY LIGHT-SLITS (y = 10.4 .. 13.8m) + DIAGONAL VOLUMETRIC SHAFTS
   const slitMat = new THREE.MeshBasicMaterial({
@@ -557,39 +668,16 @@ export function createFilmWorld(
   rightHallWing.add(rightSlits);
 
   // ============================================================================
-  // 5. MONUMENTAL FAR DARK PORTAL (z = -38m) — NO BACK-WALL POSTER! (Refinement #7)
+  // 5. MONUMENTAL TRIPLE-STEPPED DARK PORTAL REVEAL (z = -38m)
   //    Remains as a looming dark threshold in Act III mist where new cultists emerge!
   // ============================================================================
   const darkPortalGroup = new THREE.Group();
   darkPortalGroup.position.set(0, 0, -38.0);
   scene.add(darkPortalGroup);
 
-  // Flanking brutalist concrete back bulkhead walls (dissolve with chamber)
-  const backLeftBulkhead = new THREE.Mesh(
-    new THREE.BoxGeometry(9.6, 16.0, 1.4),
-    wallConcreteTriplanarMat,
-  );
-  backLeftBulkhead.position.set(-7.6, 8.0, -38.0);
-  const backRightBulkhead = new THREE.Mesh(
-    new THREE.BoxGeometry(9.6, 16.0, 1.4),
-    wallConcreteTriplanarMat,
-  );
-  backRightBulkhead.position.set(7.6, 8.0, -38.0);
-  const backUpperLintel = new THREE.Mesh(
-    new THREE.BoxGeometry(6.4, 8.4, 1.4),
-    wallConcreteTriplanarMat,
-  );
-  backUpperLintel.position.set(0, 11.8, -38.0);
-  chamberGroup.add(backLeftBulkhead, backRightBulkhead, backUpperLintel);
-
-  // Persistent Dark Portal monolithic arch frame (open foggy threshold in Act III!)
-  const portalLeftJamb = new THREE.Mesh(new THREE.BoxGeometry(1.05, 7.6, 1.8), portalConcreteMat);
-  portalLeftJamb.position.set(-3.4, 3.8, 0);
-  const portalRightJamb = new THREE.Mesh(new THREE.BoxGeometry(1.05, 7.6, 1.8), portalConcreteMat);
-  portalRightJamb.position.set(3.4, 3.8, 0);
-  const portalHeader = new THREE.Mesh(new THREE.BoxGeometry(8.0, 1.05, 2.0), portalConcreteMat);
-  portalHeader.position.set(0, 7.8, 0);
-  darkPortalGroup.add(portalLeftJamb, portalRightJamb, portalHeader);
+  const portalArchMesh = new THREE.Mesh(corridor.geometries.darkPortalConcrete, portalConcreteMat);
+  const portalIronMesh = new THREE.Mesh(corridor.geometries.portalIron, rustedIronMat);
+  darkPortalGroup.add(portalArchMesh, portalIronMesh);
 
   // Pitch-black interior void recess dissolves cleanly with Act I chamber so Act III portal stays open & misty
   const portalVoidMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
@@ -608,7 +696,7 @@ export function createFilmWorld(
   debugOverlayMeshes.push(portalMistA, portalMistB);
 
   // ============================================================================
-  // 6. CROOKED HERO OVERHEAD FLUORESCENT TUBE + SUSPENSION CHAINS + VOLUMETRIC CONE
+  // 6. CROOKED HERO OVERHEAD FLUORESCENT TUBE (HDR LINEAR EMISSIVE) + SUSPENSION CHAINS
   // ============================================================================
   const heroFixture = new THREE.Group();
   heroFixture.position.set(-0.22, 5.05, -4.85);
@@ -618,10 +706,24 @@ export function createFilmWorld(
   tubeHousing.position.y = 0.08;
   heroFixture.add(tubeHousing);
 
-  const heroTubeMat = new THREE.MeshBasicMaterial({ color: 0xf4f7fa });
-  const heroTubeMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 2.1, 10), heroTubeMat);
+  // Unclamped linear HDR emissive tube (> 3.0 linear) so bloom & HDR display headroom glow genuinely!
+  const heroTubeMat = new THREE.MeshBasicMaterial({ color: 0xf4f7fa, toneMapped: false });
+  const heroTubeMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 2.1, 12), heroTubeMat);
   heroTubeMesh.rotation.x = Math.PI / 2;
   heroFixture.add(heroTubeMesh);
+
+  // Soft misty photographic fluorescent halation halo around the crooked tube (matches Painting 1 on both GPU & WebGL2!)
+  const tubeHaloMat = createTubeHalationMaterial(uniforms);
+  const tubeHaloPlaneA = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 3.65), tubeHaloMat);
+  tubeHaloPlaneA.rotation.x = Math.PI / 2;
+  tubeHaloPlaneA.position.y = -0.02;
+  tubeHaloPlaneA.renderOrder = 5;
+  const tubeHaloPlaneB = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 3.45), tubeHaloMat);
+  tubeHaloPlaneB.rotation.set(0, Math.PI / 2, Math.PI / 2);
+  tubeHaloPlaneB.position.y = -0.02;
+  tubeHaloPlaneB.renderOrder = 5;
+  heroFixture.add(tubeHaloPlaneA, tubeHaloPlaneB);
+  debugOverlayMeshes.push(tubeHaloPlaneA, tubeHaloPlaneB);
 
   // Long suspension rods/chains descending from the 15.0m atrium ribs down to the crooked fixture
   const suspRodGeo = new THREE.CylinderGeometry(0.014, 0.014, 10.0, 6);
@@ -762,7 +864,7 @@ export function createFilmWorld(
   const hemi = new THREE.HemisphereLight(0x8894a0, 0x0b0c0e, 0.14);
   scene.add(hemi);
 
-  const tubeSpot = new THREE.SpotLight(0xf3f6fa, 96, 44, Math.PI * 0.34, 0.62, 1.32);
+  const tubeSpot = new THREE.SpotLight(0xffe4c2, 24, 44, Math.PI * 0.42, 0.90, 1.45);
   tubeSpot.position.set(0.0, 5.25, -4.85);
   tubeSpot.target.position.set(0.0, 0.45, -5.15);
   if (!isSoftwareGl) {
@@ -775,8 +877,8 @@ export function createFilmWorld(
   }
   scene.add(tubeSpot, tubeSpot.target);
 
-  // Cold top clerestory / cosmic rim directional light
-  const rimDir = new THREE.DirectionalLight(0xa6b4c2, 0.42);
+  // Cold top clerestory / cosmic rim directional light matching the cold cyan clerestory GI bake
+  const rimDir = new THREE.DirectionalLight(0x7ea8cc, 0.36);
   rimDir.position.set(2.5, 13.5, -9.0);
   scene.add(rimDir);
 
@@ -785,7 +887,7 @@ export function createFilmWorld(
   orbPoint.position.set(0.4, 1.65, 0.8);
   scene.add(orbPoint);
 
-  // Grazing central nave bounce raking sculpted inner faces of the flanking piers (alcoves behind piers stay ink-black!)
+  // Grazing central nave bounce raking sculpted inner faces of the flanking piers (zeroed when baked GI is active)
   const throneBounce = new THREE.PointLight(0xa4acb6, 15.0, 19.5, 1.55);
   throneBounce.position.set(0.0, 3.2, 1.2);
   scene.add(throneBounce);
@@ -803,15 +905,24 @@ export function createFilmWorld(
   ) => {
     const k = state.fluorescentK;
     const isDebug = debugMode !== 0;
-    tubeSpot.intensity = 96 * k;
-    // Slash fake throneBounce fill by 88% when 3D RC-GI is active (`neuralMix = 1`) so real pillar-occluded bounce dominates!
-    throneBounce.intensity =
-      15.0 * (1.0 - 0.88 * neuralMix) * k * (1 - state.eclipseMix) +
-      2.4 * (1.0 - 0.85 * neuralMix) * state.orbGlow;
+    // Dial overhead SpotLight WAY down so re-baked colored 4-bounce GI (~75% of luminance) & micro-architecture
+    // visibly lead the frame while tubeSpot provides crisp soft actor shadows & wet specular catchlights!
+    tubeSpot.intensity = (hasBakedGi ? 24 : 96) * k;
+    throneBounce.intensity = hasBakedGi
+      ? 0.0
+      : 15.0 * (1.0 - 0.88 * neuralMix) * k * (1 - state.eclipseMix) +
+        2.4 * (1.0 - 0.85 * neuralMix) * state.orbGlow;
+    // Modulate bespoke chamber PMREM intensity live with overhead tube flicker & Act II dissolve!
+    if (chamberEnvTex) {
+      scene.environmentIntensity = isDebug
+        ? 0.0
+        : (0.22 + 0.42 * k) * (1.0 - 0.62 * state.eclipseMix);
+    }
+    const hdrTubePeak = 3.25;
     heroTubeMat.color.setRGB(
-      Math.min(1, 0.08 + 0.92 * k),
-      Math.min(1, 0.08 + 0.94 * k),
-      Math.min(1, 0.10 + 0.96 * k),
+      0.06 + hdrTubePeak * 1.05 * k,
+      0.05 + hdrTubePeak * 0.90 * k,
+      0.04 + hdrTubePeak * 0.72 * k,
     );
     volumetricCone.visible = !isDebug && k > 0.02 && state.eclipseMix < 0.82;
     dustMesh.visible = !isDebug;
@@ -932,25 +1043,27 @@ export function createFilmWorld(
     const bgB = THREE.MathUtils.lerp(0.010, 0.006, state.eclipseMix);
     (scene.background as THREE.Color).setRGB(bgR, bgG, bgB);
     (scene.fog as THREE.FogExp2).color.setRGB(bgR, bgG, bgB);
-    (scene.fog as THREE.FogExp2).density = THREE.MathUtils.lerp(0.028, 0.0052, state.eclipseMix);
-    // Protect Painting 1 chiaroscuro: dial Act 1 hemi down to 0.025 when 3D RC-GI is active so real bounce shines!
-    const act1Hemi = THREE.MathUtils.lerp(0.13, 0.025, neuralMix);
+    (scene.fog as THREE.FogExp2).density = THREE.MathUtils.lerp(0.022, 0.0052, state.eclipseMix);
+    // Keep hemi ultra-low so directional colored 4-bounce GI + chamber PMREM lead the shadows
+    const act1Hemi = hasBakedGi ? 0.012 : THREE.MathUtils.lerp(0.13, 0.025, neuralMix);
     const act2Hemi = THREE.MathUtils.lerp(0.28, 0.10, neuralMix);
     hemi.intensity = THREE.MathUtils.lerp(act1Hemi, act2Hemi, state.eclipseMix);
     rimDir.color.setRGB(
-      THREE.MathUtils.lerp(0.66, 0.56, state.eclipseMix),
-      THREE.MathUtils.lerp(0.72, 0.78, state.eclipseMix),
-      THREE.MathUtils.lerp(0.78, 0.38, state.eclipseMix),
+      THREE.MathUtils.lerp(0.48, 0.56, state.eclipseMix),
+      THREE.MathUtils.lerp(0.68, 0.78, state.eclipseMix),
+      THREE.MathUtils.lerp(0.88, 0.38, state.eclipseMix),
     );
+    const act1Rim = (hasBakedGi ? 0.26 : 0.36) * Math.max(k, 0.26);
     const act2Rim = THREE.MathUtils.lerp(1.25, 0.52, neuralMix);
     rimDir.intensity = THREE.MathUtils.lerp(
-      0.32 * Math.max(k, 0.22),
+      act1Rim,
       act2Rim * Math.max(state.orbGlow, 0.22),
       state.eclipseMix,
     );
   };
 
   const dispose = () => {
+    chamberEnvTex?.dispose();
     scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const m = obj as THREE.Mesh;

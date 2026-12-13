@@ -19,6 +19,7 @@ import {
   sin,
   cos,
   pow,
+  exp,
   sqrt,
   length,
   dot,
@@ -59,6 +60,7 @@ import {
   type NtcLoadedMaterial,
 } from './neural/ntcDecoder';
 import type { RadianceCascades3D } from './neural/radianceCascades3D';
+import type { BakedGiBundle } from './neural/bakedGi';
 import type { SlicedPbrSet } from './assets';
 
 export type FilmUniforms = ReturnType<typeof createFilmUniforms>;
@@ -90,9 +92,11 @@ export function createFilmUniforms() {
     uCutToBlack: uniform(0.0),
     uDropPhase: uniform(0.0),
     uNeuralMix: uniform(1.0),
-    /** 0 = Final Cinema, 1 = Raw 3D Radiance Cascades GI Only, 2 = NTC Decoded Normals & Height */
+    /** 0 = Final Cinema, 1 = Raw Baked + Dynamic GI Only, 2 = NTC Decoded Normals & Height */
     uDebugMode: uniform(0.0),
     uGiIntensity: uniform(1.0),
+    /** 1.0 on SDR displays; up to 2.6 on extended-range WebGPU HDR displays. */
+    uHdrHeadroom: uniform(1.0),
   };
 }
 
@@ -113,6 +117,7 @@ export function createMirrorFloorMaterial(
   isSoftwareGl: boolean,
   rc3d?: RadianceCascades3D,
   floorNtc?: NtcLoadedMaterial | null,
+  bakedGi?: BakedGiBundle | null,
 ): {
   material: THREE.MeshStandardNodeMaterial;
   reflectorTarget: THREE.Object3D;
@@ -325,25 +330,38 @@ export function createMirrorFloorMaterial(
 
   const floorBaseColor = floorSurface();
   const floorBaseEmissive = floodEmissive();
-  const giFloor = rc3d
+  const dynamicGiFloor = rc3d
     ? rc3d.sampleGI(wp, wn, u.uGiIntensity)
     : vec3(0.0, 0.0, 0.0);
+  const bakedGiFloor = bakedGi
+    ? bakedGi.sampleBakedRectLightmapGI(
+        wp,
+        bakedGi.meta.floorLightmapRect,
+        u.uFluorescentK,
+        u.uEclipseMix,
+      )
+    : vec3(0.0, 0.0, 0.0);
+  const totalRawGiFloor = bakedGiFloor.add(dynamicGiFloor);
 
   const isDebugGi = smoothstep(0.5, 0.9, u.uDebugMode).mul(float(1.0).sub(smoothstep(1.1, 1.5, u.uDebugMode)));
   const isDebugNtc = smoothstep(1.5, 1.9, u.uDebugMode);
   const isAnyDebug = clamp(isDebugGi.add(isDebugNtc), 0.0, 1.0);
 
-  // Inject real 3D Radiance Cascades GI bounce onto Act I concrete floor & dry/damp areas (attenuated on pure Painting 2 mirror!)
-  const floorGiBounce = giFloor
+  // Inject real 4-bounce baked lightmap GI + dynamic 3D RC-GI bounce onto Act I floor (attenuated cleanly on Painting 2 mirror sea!)
+  const act1FloorWeight = float(1.0).sub(u.uMirrorFlood.mul(0.88));
+  const bakedFloorBounce = bakedGiFloor
+    .mul(floorBaseColor.mul(1.22).add(0.015))
+    .mul(act1FloorWeight);
+  const dynamicFloorBounce = dynamicGiFloor
     .mul(floorBaseColor.mul(1.35).add(0.16))
     .mul(float(1.0).sub(u.uMirrorFlood.mul(0.64)))
     .mul(u.uNeuralMix);
-  const cinemaFloorEmissive = floorBaseEmissive.add(floorGiBounce);
+  const cinemaFloorEmissive = floorBaseEmissive.add(bakedFloorBounce).add(dynamicFloorBounce);
   const ntcDebugVis = gritNorm.mul(0.5).add(0.5).mul(mix(float(0.62), float(1.16), gritH));
 
   mat.colorNode = mix(floorBaseColor, vec3(0.0), isAnyDebug);
   mat.emissiveNode = mix(
-    mix(cinemaFloorEmissive, giFloor.mul(1.65), isDebugGi),
+    mix(cinemaFloorEmissive, totalRawGiFloor.mul(0.85), isDebugGi),
     ntcDebugVis,
     isDebugNtc,
   );
@@ -397,7 +415,7 @@ export function createVolumetricConeMaterial(u: FilmUniforms): THREE.MeshBasicNo
     const strikeLift = float(1.0).add(u.uStrikeImpulse.mul(0.28));
 
     const intensity = vFade.mul(edgeFade).mul(hg.mul(0.55).add(0.32)).mul(dustMod).mul(u.uFluorescentK).mul(strikeLift);
-    return vec4(0.88, 0.91, 0.95, clamp(intensity.mul(0.27), 0.0, 0.45));
+    return vec4(0.98, 0.88, 0.74, clamp(intensity.mul(0.25), 0.0, 0.42));
   });
 
   const coneOut = coneFn();
@@ -407,8 +425,40 @@ export function createVolumetricConeMaterial(u: FilmUniforms): THREE.MeshBasicNo
 }
 
 /**
+ * 2b. Soft Photographic Fluorescent Halation Glow Card around the Crooked Overhead Tube:
+ *     Delivers warm aged sodium-ivory halation halo around the 2.1m tube on BOTH WebGPU & WebGL2!
+ */
+export function createTubeHalationMaterial(u: FilmUniforms): THREE.MeshBasicNodeMaterial {
+  const mat = new THREE.MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+
+  const haloFn = Fn(() => {
+    const p = uv().sub(0.5).mul(2.0);
+    // Elongated soft capsule falloff matching the 2.1m crooked tube silhouette
+    const capsuleX = abs(p.x).mul(1.35);
+    const capsuleY = max(abs(p.y).sub(0.32), float(0.0)).mul(1.55);
+    const d2 = capsuleX.mul(capsuleX).add(capsuleY.mul(capsuleY));
+    const innerCore = exp(d2.mul(-7.5)).mul(0.55);
+    const outerMist = exp(d2.mul(-1.9)).mul(0.24);
+    const edgeCut = float(1.0).sub(smoothstep(0.62, 1.0, length(p)));
+    const active = float(1.0).sub(smoothstep(0.05, 0.72, u.uEclipseMix));
+    const alpha = innerCore.add(outerMist).mul(edgeCut).mul(u.uFluorescentK).mul(active);
+    return vec4(1.0, 0.90, 0.74, clamp(alpha, 0.0, 0.75));
+  });
+
+  const out = haloFn();
+  mat.colorNode = out.rgb;
+  mat.opacityNode = out.a;
+  return mat;
+}
+
+/**
  * 3. Unreachable High Atrium Clerestory Light-Shaft Material (Neural Volumetric Dust):
- *    Cold, narrow, cathedral-scale volumetric rays cutting down from y = 10-14m slits.
+ *    Cold slate-cyan cathedral-scale volumetric rays cutting down from y = 10-14m slits.
  */
 export function createClerestoryShaftMaterial(u: FilmUniforms): THREE.MeshBasicNodeMaterial {
   const mat = new THREE.MeshBasicNodeMaterial({
@@ -427,8 +477,8 @@ export function createClerestoryShaftMaterial(u: FilmUniforms): THREE.MeshBasicN
     const viewDir = normalize(cameraPosition.sub(positionWorld));
     const facing = pow(abs(dot(normalize(normalWorld), viewDir)), 0.7);
     const active = float(1.0).sub(smoothstep(0.05, 0.65, u.uEclipseMix));
-    const alpha = across.mul(along).mul(dustDrift).mul(facing).mul(0.13).mul(active);
-    return vec4(0.78, 0.84, 0.90, alpha);
+    const alpha = across.mul(along).mul(dustDrift).mul(facing).mul(0.15).mul(active);
+    return vec4(0.62, 0.80, 0.96, alpha);
   });
 
   const out = shaftFn();
@@ -535,7 +585,8 @@ export function createCinemaPostPipeline(
     cinemaInput = dofBlended.mul(mix(float(1.0), aoPass.getTextureNode().r, 0.68)) as typeof sceneColor;
   }
 
-  const bloomNode = isSoftwareGl ? null : bloom(cinemaInput, 0.32, 0.46, 0.76);
+  // Tight selective HDR halation bloom: preserves crooked tube glow, wet floor specular streaks & iron glints
+  const bloomNode = isSoftwareGl ? null : bloom(cinemaInput, 0.36, 0.44, 0.84);
 
   const gradedOutput = Fn(() => {
     const baseUV = screenUV;
@@ -549,7 +600,7 @@ export function createCinemaPostPipeline(
 
     // Impact micro-chromatic aberration spike & 38Hz shockwave dispersion (Refinement #6)
     const ca = u.uChromaticAberration.add(u.uSurveillance.mul(0.0022));
-    const caOffset = centered.mul(ca.mul(2.6));
+    const caOffset = centered.mul(ca.mul(0.95));
 
     const rSamp = sceneColor.sample(sampleUV.add(caOffset).clamp(0.001, 0.999)).r;
     const gSamp = sceneColor.sample(sampleUV).g;
@@ -563,7 +614,7 @@ export function createCinemaPostPipeline(
     ).toVar();
 
     if (bloomNode) {
-      col.addAssign(bloomNode.rgb.mul(0.68));
+      col.addAssign(bloomNode.rgb.mul(0.72));
     }
 
     // Software fallback subtle edge softness when macro DOF is active
@@ -584,38 +635,54 @@ export function createCinemaPostPipeline(
     col.mulAssign(u.uExposure);
 
     const luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    // Soft AgX/ACES-style highlight shoulder preserving >1.0 linear headroom on WebGPU HDR displays!
+    const hdrPeak = max(u.uHdrHeadroom, float(1.0));
+    const softShoulderLuma = luma.mul(float(1.0).add(luma.div(hdrPeak.mul(hdrPeak)))).div(float(1.0).add(luma));
+    const highlightExcess = max(luma.sub(0.88), float(0.0));
+    const hdrBoost = highlightExcess.mul(max(hdrPeak.sub(1.0), float(0.0))).mul(0.42);
 
-    // Act 1: Stark Silver-Halide Chiaroscuro Monochrome + filthy damp dark olive-kaayi decay in wet shadows/crevices (NEVER neon!)
-    const silverCurve = smoothstep(0.022, 0.95, pow(max(luma, 0.0), 0.98));
-    const silverPure = vec3(silverCurve.mul(0.96), silverCurve.mul(0.98), silverCurve);
-    const kaayiShadowGate = float(1.0).sub(smoothstep(0.42, 0.78, silverCurve));
-    const kaayiDetector = smoothstep(0.014, 0.085, col.g.sub(max(col.r, col.b).mul(1.14))).mul(kaayiShadowGate);
-    const kaayiTint = vec3(
-      silverCurve.mul(0.62),
-      silverCurve.mul(0.80),
-      silverCurve.mul(0.46),
+    // Act 1: Lifted Silver-Halide Bleach-Bypass Grade preserving ~38% of real physical warm-sodium,
+    // cold-clerestory, oxidized-rust, and damp olive-kaayi 4-bounce GI separation (NO crushed B&W blackout!)
+    const liftedToe = pow(max(softShoulderLuma, 0.0).add(0.006), 0.84).sub(0.012);
+    const silverBase = clamp(liftedToe, float(0.0), float(1.25)).add(hdrBoost);
+    // Preserve physical RGB chroma ratio cleanly without neon clipping!
+    const sceneChroma = col.div(max(luma, float(0.018)));
+    const restrainedChroma = clamp(mix(vec3(1.0), sceneChroma, float(0.44)), vec3(0.66), vec3(1.42));
+    // Subtle silver-halide cool-shadow / warm-highlight split reinforcing physical sodium vs. clerestory GI!
+    const halideTone = mix(
+      vec3(0.86, 0.93, 1.02),
+      vec3(1.05, 0.98, 0.90),
+      smoothstep(0.08, 0.62, silverBase),
     );
-    const silverCol = mix(silverPure, kaayiTint, kaayiDetector.mul(0.62));
+    const silverPure = vec3(silverBase).mul(restrainedChroma).mul(halideTone);
+    const kaayiShadowGate = float(1.0).sub(smoothstep(0.36, 0.74, silverBase));
+    const kaayiDetector = smoothstep(0.014, 0.082, col.g.sub(max(col.r, col.b).mul(1.12))).mul(kaayiShadowGate);
+    const kaayiTint = vec3(
+      silverBase.mul(0.68),
+      silverBase.mul(0.88),
+      silverBase.mul(0.52),
+    );
+    const silverCol = mix(silverPure, kaayiTint, kaayiDetector.mul(0.52));
 
-    // Act 2: Painting 2 Obsidian + Oxidized Moss-Green & Dusty-Gold Split-Tone
+    // Act 2: Painting 2 Obsidian + Oxidized Moss-Green & Dusty-Gold Split-Tone (preserves HDR horizon seam glow!)
     const shadowTint = vec3(0.014, 0.032, 0.016);
     const midMoss = vec3(0.36, 0.50, 0.22);
-    const highGold = vec3(0.92, 0.94, 0.82);
+    const highGold = vec3(0.92, 0.94, 0.82).mul(float(1.0).add(hdrBoost.mul(0.85)));
     const splitCol = mix(
-      mix(shadowTint, midMoss, smoothstep(0.02, 0.46, luma)),
+      mix(shadowTint, midMoss, smoothstep(0.02, 0.46, softShoulderLuma)),
       highGold,
-      smoothstep(0.44, 0.95, luma),
+      smoothstep(0.44, 0.95, softShoulderLuma),
     );
     const act2Col = mix(col.mul(vec3(0.86, 1.05, 0.78)), splitCol, 0.40);
 
-    // Act 3: Selective Arterial Crimson Bleed — preserves BOTH the blood pool AND subtle upward arterial 3D RC-GI bounce!
-    const crimsonExcess = col.r.sub(max(col.g, col.b).mul(1.06));
-    const crimsonDetector = smoothstep(0.005, 0.044, crimsonExcess);
+    // Act 3: Selective Arterial Crimson Bleed — preserves BOTH the blood pool AND upward arterial 3D RC-GI bounce!
+    const crimsonExcess = col.r.sub(max(col.g, col.b).mul(1.04));
+    const crimsonDetector = smoothstep(0.0025, 0.026, crimsonExcess);
     const act3Base = mix(silverCol.mul(0.76), act2Col.mul(0.52), 0.24);
     const arterialBounceCol = vec3(
-      col.r.mul(1.48),
-      col.g.mul(0.16),
-      col.b.mul(0.14),
+      col.r.mul(1.62),
+      col.g.mul(0.14),
+      col.b.mul(0.12),
     );
     const act3Col = mix(act3Base, arterialBounceCol, crimsonDetector);
 
@@ -632,21 +699,22 @@ export function createCinemaPostPipeline(
     const nHash = fract(sin(dot(baseUV.mul(vec2(1440.0, 900.0)).add(grainSeed), vec2(12.9898, 78.233))).mul(43758.5453));
     const nHash2 = fract(sin(dot(baseUV.mul(vec2(720.0, 450.0)).sub(grainSeed), vec2(39.346, 11.135))).mul(24634.6345));
     const centeredNoise = nHash.add(nHash2).sub(1.0);
-    const shotSigma = sqrt(max(luma, 0.002)).mul(0.040);
-    const readSigma = float(0.014).add(u.uSurveillance.mul(0.024));
+    const shotSigma = sqrt(max(softShoulderLuma, 0.002)).mul(0.032);
+    const readSigma = float(0.010).add(u.uSurveillance.mul(0.024));
     col.addAssign(vec3(centeredNoise.mul(shotSigma.add(readSigma))));
 
-    // Anamorphic optical vignette
-    const vigDist = length(centered.mul(vec2(1.16, 1.38)));
-    const vig = float(1.0).sub(smoothstep(0.30, 0.96, vigDist).mul(u.uVignette));
+    // Restrained anamorphic optical vignette (keeps flanking piers, corbels & rebar cleanly visible!)
+    const vigDist = length(centered.mul(vec2(1.12, 1.32)));
+    const vig = float(1.0).sub(smoothstep(0.36, 0.98, vigDist).mul(u.uVignette.mul(0.76)));
     col.mulAssign(vig);
 
     // Hard cut to pitch black
     col.mulAssign(float(1.0).sub(u.uCutToBlack));
 
-    // In [I] Debug Inspector modes (Raw 3D RC-GI / NTC Normals & Height), output pure un-desaturated RGB!
-    const finalRgb = mix(col, pow(clamp(rawDebugCol, vec3(0.0), vec3(1.0)), vec3(0.92)), isDebug);
-    return vec4(clamp(finalRgb, vec3(0.0), vec3(1.0)), 1.0);
+    // In [I] Debug Inspector modes (Raw Baked + Dynamic GI / NTC Normals & Height), output pure un-desaturated RGB!
+    const debugTone = rawDebugCol.div(rawDebugCol.add(0.95)).mul(1.18);
+    const finalRgb = mix(col, pow(clamp(debugTone, vec3(0.0), vec3(1.0)), vec3(0.92)), isDebug);
+    return vec4(clamp(finalRgb, vec3(0.0), vec3(hdrPeak, hdrPeak, hdrPeak)), 1.0);
   });
 
   renderPipeline.outputNode = gradedOutput();

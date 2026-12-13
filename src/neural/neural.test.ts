@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildBrutalistCorridorGeometry, BAKED_LM_GUTTER_PX } from '../baking/corridorGeometry';
+import {
+  floatToHalf,
+  halfToFloat,
+  decodeRgbeToFloatRGB,
+  parseNlm1ToHalfRGBA,
+  parseNpr1ToPackedAtlas,
+  evalBakedProbeSHCPU,
+  type BakedGiMeta,
+} from './bakedGi';
 import {
   countProfileParams,
   evalLinear4CPU,
@@ -76,8 +86,13 @@ import {
   buildBlackPattiClothGeometry,
   buildCultistShroudGeometry,
   computeCapsuleDeltaQuat,
+  computeCalibratedClothWindForce,
+  computePattiRipImpulse,
   SAARI_SEG_X,
   SAARI_SEG_Z,
+  SAARI_MASS_KG,
+  PATTI_MASS_KG,
+  SHROUD_MASS_KG,
   PATTI_CLOTH_SEG_U,
   PATTI_CLOTH_SEG_V,
   SHROUD_SEG_X,
@@ -589,6 +604,120 @@ test('audio: evaluateBreathAudioEnvelope transitions 0.31Hz labored snoring -> 1
   assert.equal(postDeathTime.gain, 0);
   assert.equal(postDeathTime.rateHz, 0);
 });
+
+test('nedoCloth: SI forces stay zero indoors, bounded (< 0.45g) in wind/shockwave, and rip impulse yields realistic human yank speed', () => {
+  // Act 1 indoor bunker: strictly ZERO wind so cloth never flutters indoors!
+  assert.deepEqual(computeCalibratedClothWindForce(SAARI_MASS_KG, 0, 14.0, 0.0, 0.0, 0.0, false), [0, 0, 0]);
+  assert.deepEqual(computeCalibratedClothWindForce(PATTI_MASS_KG, 0, 14.0, 0.0, 0.0, 0.0, false), [0, 0, 0]);
+  assert.deepEqual(computeCalibratedClothWindForce(SAARI_MASS_KG, 0, 160.0, 1.0, 1.0, 0.0, true), [0, 0, 0]);
+
+  // Painting 2 open sea breeze & Shot 09 shockwave stay physically calm (<= 0.45 g!)
+  for (const mass of [SAARI_MASS_KG, PATTI_MASS_KG, SHROUD_MASS_KG]) {
+    const breeze = computeCalibratedClothWindForce(mass, 0.4, 128.0, 1.0, 1.0, 0.0, false);
+    const breezeG = Math.hypot(breeze[0], breeze[1], breeze[2]) / (mass * 9.81);
+    assert.ok(breezeG > 0.05 && breezeG < 0.20, `Breeze G-load ${breezeG} should stay dignified (0.05..0.20g)`);
+
+    const shock = computeCalibratedClothWindForce(mass, 0.4, 140.0, 1.0, 1.0, 1.0, false);
+    const shockG = Math.hypot(shock[0], shock[1], shock[2]) / (mass * 9.81);
+    assert.ok(shockG > 0.25 && shockG < 0.45, `Shockwave G-load ${shockG} must stay bounded (< 0.45g)`);
+  }
+
+  // Black Patti rip impulse produces realistic ~1.35 m/s human yank speed (NOT 200 m/s!)
+  const j = computePattiRipImpulse(0.8, 0.2, -0.5, PATTI_MASS_KG);
+  const deltaV = Math.hypot(j[0], j[1], j[2]) / PATTI_MASS_KG;
+  assert.ok(deltaV >= 1.0 && deltaV <= 2.0, `Expected human yank speed 1..2 m/s, got ${deltaV} m/s`);
+});
+
+test('corridorGeometry: dense brutalist micro-architecture packs valid non-overlapping UV1 atlas with >= 6px gutter', () => {
+  const built = buildBrutalistCorridorGeometry();
+  assert.ok(built.stats.bakedTriCount >= 1500, 'Expected dense micro-architecture concrete triangles');
+  assert.ok(built.stats.occluderTriCount >= 5000, 'Expected pier/throne/iron occluder triangles');
+  assert.ok(built.stats.minGutterPx >= BAKED_LM_GUTTER_PX);
+  assert.ok(built.stats.texelsPerMeter > 2.0);
+
+  // Verify every UV1 coordinate across all baked triangles stays strictly inside [0, 1]^2
+  for (const tri of built.bakeTriangles) {
+    for (const uvPair of [tri.uv0, tri.uv1, tri.uv2]) {
+      assert.ok(uvPair[0] >= 0 && uvPair[0] <= 1, `UV1 u out of range: ${uvPair[0]}`);
+      assert.ok(uvPair[1] >= 0 && uvPair[1] <= 1, `UV1 v out of range: ${uvPair[1]}`);
+    }
+  }
+  // Verify runtime BufferGeometries expose valid uv1 attributes
+  for (const geo of [
+    built.geometries.leftWingConcrete,
+    built.geometries.rightWingConcrete,
+    built.geometries.ceilingConcrete,
+    built.geometries.chamberStaticConcrete,
+    built.geometries.daisConcrete,
+    built.geometries.darkPortalConcrete,
+  ]) {
+    assert.ok(geo.getAttribute('position').count > 0);
+    assert.ok(geo.getAttribute('uv1').count === geo.getAttribute('position').count);
+  }
+});
+
+test('bakedGi: Float16 & Ward RGBE decoders round-trip accurately and disk 4-bounce GI bundle verifies directional chiaroscuro', () => {
+  for (const val of [0, 0.015, 0.5, 1.0, 2.75, 14.5, -0.35]) {
+    const h = floatToHalf(val);
+    const back = halfToFloat(h);
+    assert.ok(Math.abs(back - val) <= Math.max(0.002, Math.abs(val) * 0.004), `f16 round-trip failed for ${val} -> ${back}`);
+  }
+  const rgbeSample = new Uint8Array([192, 128, 64, 129]); // ~[1.5, 1.0, 0.5]
+  const [rr, rg, rb] = decodeRgbeToFloatRGB(rgbeSample, 0);
+  assert.ok(rr > rg && rg > rb && rr > 1.4 && rr < 1.6);
+
+  const jlAssetsDir = path.resolve(process.cwd(), 'public/jlassets');
+  const metaPath = path.join(jlAssetsDir, 'baked/baked_gi_meta.json');
+  assert.ok(fs.existsSync(metaPath), 'public/jlassets/baked/baked_gi_meta.json must exist on disk');
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as BakedGiMeta;
+  assert.equal(meta.lmRes, 1024);
+  assert.equal(meta.bounces, 4);
+  assert.deepEqual(meta.probeDims, [32, 20, 64]);
+
+  const lmTubeBuf = fs.readFileSync(path.join(jlAssetsDir, meta.files.lmTube));
+  const lmParsed = parseNlm1ToHalfRGBA(
+    lmTubeBuf.buffer.slice(lmTubeBuf.byteOffset, lmTubeBuf.byteOffset + lmTubeBuf.byteLength),
+  );
+  assert.equal(lmParsed.width, 1024);
+  assert.equal(lmParsed.height, 1024);
+
+  const shTubeBuf = fs.readFileSync(path.join(jlAssetsDir, meta.files.probesTube));
+  const shParsed = parseNpr1ToPackedAtlas(
+    shTubeBuf.buffer.slice(shTubeBuf.byteOffset, shTubeBuf.byteOffset + shTubeBuf.byteLength),
+  );
+  assert.equal(shParsed.atlasW, 256);
+  assert.equal(shParsed.atlasH, 480);
+
+  // Evaluate 4-bounce directional SH irradiance beneath the crooked tube vs deep occluded side alcove!
+  const throneUp = evalBakedProbeSHCPU(
+    shParsed.rawHalfProbes,
+    meta.probeDims,
+    meta.probeMin,
+    meta.probeMax,
+    [0.0, 1.6, -5.0],
+    [0.0, 1.0, 0.0],
+  );
+  const throneDown = evalBakedProbeSHCPU(
+    shParsed.rawHalfProbes,
+    meta.probeDims,
+    meta.probeMin,
+    meta.probeMax,
+    [0.0, 1.6, -5.0],
+    [0.0, -1.0, 0.0],
+  );
+  const deepAlcove = evalBakedProbeSHCPU(
+    shParsed.rawHalfProbes,
+    meta.probeDims,
+    meta.probeMin,
+    meta.probeMax,
+    [-9.5, 1.6, 12.0],
+    [1.0, 0.0, 0.0],
+  );
+  assert.ok(throneUp[0] > 0.05, `Expected bright overhead tube irradiance at throne, got ${throneUp[0]}`);
+  assert.ok(throneUp[0] > throneDown[0] * 1.4, 'Up-facing normal beneath tube must receive stronger L1 SH irradiance than down-facing');
+  assert.ok(throneUp[0] > deepAlcove[0] * 3.0, 'Hero throne zone must be dramatically brighter than deep occluded side alcove');
+});
+
 
 
 

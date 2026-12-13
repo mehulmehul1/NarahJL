@@ -44,6 +44,8 @@ const INITIAL_HUD: FilmHudSnapshot = {
     surfacePngs: 16,
     ntcLoaded: false,
     ntcCompressedKb: 0,
+    bakedGiLoaded: false,
+    hdrActive: false,
     rcGiActive: true,
     fluidResolution: 256,
     fluidParams: 320,
@@ -236,10 +238,10 @@ export default function App() {
             className="text-[11px] tracking-wider text-neutral-400"
           >
             {hud.neuralPbrEnabled
-              ? `${hud.neural.ntcLoaded ? 'NTC' : 'HYBRID'} + 3D RC-GI · ${hud.neural.fluidResolution}² FLUID`
+              ? `${hud.neural.bakedGiLoaded ? '4B-GI + ' : ''}${hud.neural.ntcLoaded ? 'NTC' : 'HYBRID'} + RC-GI · ${hud.neural.fluidResolution}² FLUID${hud.neural.hdrActive ? ' · HDR' : ''}`
               : 'CLASSIC PBR'}
             {hud.debugMode === 1
-              ? ' · RAW 3D RC-GI'
+              ? ' · RAW BAKED + DYNAMIC GI'
               : hud.debugMode === 2
                 ? ' · NTC NORMALS'
                 : ''}

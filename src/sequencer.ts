@@ -50,6 +50,7 @@ export function createFilmSequencer(
   rc3d: RadianceCascades3D,
   audio: SpatialFilmAudio,
   nedoCloth: NedoClothSystem,
+  act1BakedActive = false,
 ): FilmSequencer {
   const _targetPos = new THREE.Vector3();
   const _targetLook = new THREE.Vector3();
@@ -68,6 +69,7 @@ export function createFilmSequencer(
       leftShoulder: new THREE.Vector3(),
       rightShoulder: new THREE.Vector3(),
       spineTop: new THREE.Vector3(),
+      hipsPos: new THREE.Vector3(),
       facingYaw: 0,
       speedBoost: 0,
     };
@@ -277,6 +279,7 @@ export function createFilmSequencer(
       bloodRadius: frame.world.bloodPoolRadius,
       crimsonBleed: frame.grade.crimsonBleed,
       throneVisible: world.throneGroup.visible,
+      act1BakedActive,
       actors: characters.getActiveActorOccluders(),
     });
 

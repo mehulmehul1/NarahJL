@@ -19,6 +19,8 @@ export interface NeuralHudDiagnostics {
   surfacePngs: number;
   ntcLoaded: boolean;
   ntcCompressedKb: number;
+  bakedGiLoaded: boolean;
+  hdrActive: boolean;
   rcGiActive: boolean;
   fluidResolution: number;
   fluidParams: number;
@@ -116,6 +118,8 @@ export async function mountJusticeLadyFilm(
     surfacePngs: 0,
     ntcLoaded: false,
     ntcCompressedKb: 0,
+    bakedGiLoaded: false,
+    hdrActive: false,
     disposed: false,
   };
 
@@ -151,6 +155,8 @@ export async function mountJusticeLadyFilm(
         surfacePngs: state.surfacePngs,
         ntcLoaded: state.ntcLoaded,
         ntcCompressedKb: state.ntcCompressedKb,
+        bakedGiLoaded: state.bakedGiLoaded,
+        hdrActive: state.hdrActive,
         rcGiActive: state.neuralPbrEnabled,
         fluidResolution: fluidDiag?.resolution ?? (isSoftwareGl ? 128 : 256),
         fluidParams: fluidDiag?.paramCount ?? 320,
@@ -197,8 +203,35 @@ export async function mountJusticeLadyFilm(
     return createNoopController();
   }
 
-  const backend = renderer.backend as unknown as { isWebGPUBackend?: boolean };
+  const backend = renderer.backend as unknown as {
+    isWebGPUBackend?: boolean;
+    device?: { label?: string };
+    context?: { configure?: (cfg: Record<string, unknown>) => void };
+  };
   state.rendererBackend = backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
+
+  // Detect Extended-Range WebGPU HDR Display capability cleanly (zero console warnings on SDR/headless!)
+  let hdrHeadroom = 1.0;
+  try {
+    const hdrCapableDisplay =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(dynamic-range: high)').matches;
+    if (backend?.isWebGPUBackend && !isSoftwareGl && hdrCapableDisplay && backend.device && backend.context?.configure) {
+      backend.context.configure({
+        device: backend.device,
+        format: 'rgba16float',
+        toneMapping: { mode: 'extended' },
+        alphaMode: 'opaque',
+      });
+      state.hdrActive = true;
+      hdrHeadroom = 2.4;
+      console.info('[WEBGPU HDR] Extended-range rgba16float HDR output active (headroom=2.4x)');
+    }
+  } catch {
+    state.hdrActive = false;
+    hdrHeadroom = 1.0;
+  }
 
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -221,6 +254,7 @@ export async function mountJusticeLadyFilm(
   );
 
   if (state.disposed) {
+    assets.bakedGi?.dispose();
     renderer.dispose();
     return createNoopController();
   }
@@ -228,12 +262,14 @@ export async function mountJusticeLadyFilm(
   state.surfacePngs = assets.summary.surfacePngs;
   state.ntcLoaded = assets.summary.ntcLoaded;
   state.ntcCompressedKb = assets.summary.ntcCompressedKb;
+  state.bakedGiLoaded = assets.summary.bakedGiLoaded;
   state.assetSummary = assets.summary.ntcLoaded
-    ? `${assets.summary.loaded} assets · NTC ${assets.summary.ntcCompressedKb}KB (${assets.summary.source})`
+    ? `${assets.summary.loaded} assets · ${assets.summary.bakedGiLoaded ? '4-Bounce GI · ' : ''}NTC ${assets.summary.ntcCompressedKb}KB (${assets.summary.source})`
     : `${assets.summary.loaded} assets · ${assets.summary.surfacePngs} PBR PNGs (${assets.summary.source})`;
 
   // Build shaders, compiled handwired neural fluid, 3D Voxel Radiance Cascades GI, world, characters, audio, and sequencer
   const uniforms = createFilmUniforms();
+  uniforms.uHdrHeadroom.value = hdrHeadroom;
   const neuralFluid = createHandwiredNeuralFluid(renderer, isSoftwareGl);
   neuralFluidRef = neuralFluid;
   const rc3d = createRadianceCascades3D(renderer, isSoftwareGl);
@@ -254,6 +290,7 @@ export async function mountJusticeLadyFilm(
     isSoftwareGl,
   );
   if (state.disposed) {
+    assets.bakedGi?.dispose();
     nedoCloth.dispose();
     neuralFluid.dispose();
     rc3d.dispose();
@@ -270,6 +307,7 @@ export async function mountJusticeLadyFilm(
     rc3d,
     audio,
     nedoCloth,
+    Boolean(assets.bakedGi),
   );
   const forcePost = new URLSearchParams(window.location.search).get('forcePost') === '1';
   const renderPipeline = createCinemaPostPipeline(
@@ -742,6 +780,7 @@ export async function mountJusticeLadyFilm(
       window.removeEventListener('mousemove', onMouseMove);
       renderer.domElement.removeEventListener('click', onCanvasClick);
       audio.dispose();
+      assets.bakedGi?.dispose();
       nedoCloth.dispose();
       neuralFluid.dispose();
       rc3d.dispose();
