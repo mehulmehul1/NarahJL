@@ -340,14 +340,16 @@ def train_single_material(
     batch_size: int,
     lr: float,
     train_res: int,
+    hi_res: int = 256,
+    lo_res: int = 64,
 ) -> Dict[str, object]:
     t0 = time.perf_counter()
     target, orig_bytes = load_material_target_tensor(spec, data_dir, train_res=train_res)
     target = target.to(device)
 
     model = NeuralTextureCompressor(
-        hi_res=128,
-        lo_res=32,
+        hi_res=hi_res,
+        lo_res=lo_res,
         wrap_u=spec.wrap_u,
         wrap_v=spec.wrap_v,
     ).to(device)
@@ -423,8 +425,8 @@ def train_single_material(
         "b2": b2,
         "hiFile": f"neural/{spec.name}_hi.png",
         "loFile": f"neural/{spec.name}_lo.png",
-        "hiSize": 128,
-        "loSize": 32,
+        "hiSize": hi_res,
+        "loSize": lo_res,
         "wrapU": spec.wrap_u,
         "wrapV": spec.wrap_v,
         "psnrDb": round(psnr_db, 3),
@@ -438,8 +440,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Train 2-level NTC latent pyramids + 8->8->8 MLP decoders for NarahJL PBR textures."
     )
+    parser.add_argument("--project", type=Path, default=None, help="Optional project directory containing project.json")
     parser.add_argument("--data-dir", type=Path, default=Path("public/jlassets"))
     parser.add_argument("--out-dir", type=Path, default=Path("public/jlassets/neural"))
+    parser.add_argument("--hi-res", type=int, default=256)
+    parser.add_argument("--lo-res", type=int, default=64)
     parser.add_argument("--steps", type=int, default=1200)
     parser.add_argument("--fast", action="store_true", help="Quick 400-step verification run")
     parser.add_argument("--batch-size", type=int, default=16384)
@@ -449,12 +454,23 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
+    if args.project is not None:
+        manifest_file = args.project / "project.json"
+        if manifest_file.exists():
+            proj = json.loads(manifest_file.read_text(encoding="utf-8"))
+            clean_root = str(proj.get("assetRoot", "/jlassets/")).strip("/")
+            args.data_dir = Path("public") / clean_root
+            args.out_dir = args.data_dir / "neural"
+
     steps = 400 if args.fast else args.steps
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
     device = detect_device(args.device)
-    print(f"=== NarahJL PyTorch NTC Distillation | device={device} | steps={steps} | batch={args.batch_size} ===")
+    print(
+        f"=== NarahJL PyTorch NTC Distillation | device={device} | {args.hi_res}x{args.lo_res} | "
+        f"steps={steps} | batch={args.batch_size} ==="
+    )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     materials_out: Dict[str, object] = {}
@@ -472,6 +488,8 @@ def main() -> None:
             batch_size=args.batch_size,
             lr=args.lr,
             train_res=args.train_res,
+            hi_res=args.hi_res,
+            lo_res=args.lo_res,
         )
         materials_out[spec.name] = entry
         total_orig += int(entry["origBytes"])
@@ -481,7 +499,7 @@ def main() -> None:
     weights_path = args.out_dir / "ntc_weights.json"
     payload = {
         "schemaVersion": 1,
-        "architecture": "2-level-latent-128x32-mlp-8x8x8-tanh-sigmoid",
+        "architecture": f"2-level-latent-{args.hi_res}x{args.lo_res}-mlp-8x8x8-tanh-sigmoid",
         "channels": ["albedoR", "albedoG", "albedoB", "normalX", "normalY", "height", "roughness", "cavityAO"],
         "meanPsnrDb": round(sum(psnrs) / max(len(psnrs), 1), 3),
         "totalOrigBytes": total_orig,

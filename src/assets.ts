@@ -140,11 +140,18 @@ function makeFallbackTexture(
   return tex;
 }
 
+function normalizeAssetRoot(root?: string): string {
+  if (!root || !root.trim()) return ASSET_BASES[0];
+  const trimmed = root.trim();
+  return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+}
+
 async function fetchWithFallback<T>(
   relPath: string,
   loader: (url: string) => Promise<T>,
+  bases: readonly string[] = ASSET_BASES,
 ): Promise<{ data: T; base: string } | null> {
-  for (const base of ASSET_BASES) {
+  for (const base of bases) {
     try {
       const data = await loader(`${base}${relPath}`);
       return { data, base };
@@ -255,20 +262,22 @@ function normalizeFallbackGlbClip(clip: THREE.AnimationClip, clipName: string): 
 }
 
 /**
- * Load the full JLassets manifest in Hybrid Neural-Guided PBR Mode:
- * - All 4 ANNY skinned GLB characters with pre-baked bind-pose `restPosition` & `restNormal`
- * - All 5 sculpted brutalist prop GLBs (`throne_monolith_4x3.glb`, `brutalist_pillar_4x3.glb`, etc.)
- * - All 7 genuine Adobe Mixamo `.fbx` mocap clips (with automatic `.glb` fallback)
- * - ALL real artist surface PNG PBR maps (`05_wall_concrete_*`, `06_walkway_fissure_*`,
- *   `07_throne_stone_*`, `08_floor_grit_*`, sliced 2x2 `character_charcoal_sheet.png`,
- *   `eclipse_orb_rgba.png`, `eclipse_sky_360.png`) fed directly into our per-pixel neural MLPs!
- * - `kana/light_meta.json` lighting metadata
+ * Load the project asset manifest in Hybrid Neural-Guided PBR / NTC Mode:
+ * - Skinned GLB characters with pre-baked bind-pose `restPosition` & `restNormal`
+ * - Sculpted prop GLBs
+ * - Adobe Mixamo `.fbx` mocap clips (with automatic `.glb` fallback)
+ * - Trained NTC latent grids (`neural/ntc_weights.json`) or full PBR surface maps
+ * - C++17 4-bounce path-traced HDR lightmaps + 3D L1 SH probe volumes (`baked/`)
  */
 export async function loadAllAssets(
   onProgress?: (progress: number, label: string) => void,
   anisotropy = 4,
+  assetRoot?: string,
 ): Promise<AssetManifest> {
   THREE.Cache.enabled = true;
+  const primaryBase = normalizeAssetRoot(assetRoot);
+  const resolvedBases: readonly string[] = Array.from(new Set([primaryBase, ...ASSET_BASES]));
+
   const gltfLoader = new GLTFLoader();
   gltfLoader.setCrossOrigin('anonymous');
   const fbxLoader = new FBXLoader();
@@ -280,9 +289,9 @@ export async function loadAllAssets(
   let fallbackCount = 0;
   let fbxLoaded = 0;
   let surfacePngsLoaded = 0;
-  let primarySource = ASSET_BASES[0] as string;
+  let primarySource = primaryBase;
 
-  // Probe trained PyTorch NTC bundle (`public/jlassets/neural/ntc_weights.json` + 10 tiny latent grids ~350 KB).
+  // Probe trained PyTorch NTC bundle (`<assetRoot>/neural/ntc_weights.json` + 10 tiny latent grids ~350 KB).
   // Uses build-time `__HAS_LOCAL_NTC__` (or `?ntc=1`) so unbaked builds never emit console 404 errors!
   const forceProbeNtc =
     typeof window !== 'undefined' &&
@@ -293,7 +302,7 @@ export async function loadAllAssets(
   let ntcBundle: NtcBundle | null = null;
   if (shouldProbeNtc) {
     try {
-      const resp = await fetch(`${ASSET_BASES[0]}neural/ntc_weights.json`);
+      const resp = await fetch(`${primaryBase}neural/ntc_weights.json`);
       if (resp.ok) {
         const rawJson: unknown = await resp.json();
         if (validateNtcManifest(rawJson)) {
@@ -302,7 +311,7 @@ export async function loadAllAssets(
             wrapU: boolean,
             wrapV: boolean,
           ): Promise<THREE.Texture> => {
-            const tex = await loadTextureUrl(texLoader, `${ASSET_BASES[0]}${relPath}`);
+            const tex = await loadTextureUrl(texLoader, `${primaryBase}${relPath}`);
             tex.colorSpace = THREE.NoColorSpace;
             tex.flipY = false; // Matches PyTorch top-down latent grid coordinates bit-for-bit
             tex.wrapS = wrapU ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
@@ -352,7 +361,7 @@ export async function loadAllAssets(
     typeof __HAS_LOCAL_BAKED_GI__ !== 'undefined' && __HAS_LOCAL_BAKED_GI__;
   let bakedGiBundle: BakedGiBundle | null = null;
   if (shouldProbeBakedGi) {
-    bakedGiBundle = await loadBakedGiBundle(`${ASSET_BASES[0]}baked`);
+    bakedGiBundle = await loadBakedGiBundle(`${primaryBase}baked`);
     if (bakedGiBundle) {
       loadedCount += 5; // meta + 2 HDR lightmaps + 2 L1 SH probe volumes
     }
@@ -367,7 +376,7 @@ export async function loadAllAssets(
   };
 
   const loadPropGlb = async (relPath: string, bakeRest = false): Promise<THREE.Group | null> => {
-    const res = await fetchWithFallback(relPath, (url) => loadGlbUrl(gltfLoader, url));
+    const res = await fetchWithFallback(relPath, (url) => loadGlbUrl(gltfLoader, url), resolvedBases);
     bump(relPath);
     if (res) {
       loadedCount++;
@@ -382,7 +391,7 @@ export async function loadAllAssets(
   };
 
   const loadAnimSource = async (name: FilmAnimKey): Promise<LoadedAnimSource | null> => {
-    const fbxRes = await fetchWithFallback(`anims/${name}.fbx`, (url) => loadFbxUrl(fbxLoader, url));
+    const fbxRes = await fetchWithFallback(`anims/${name}.fbx`, (url) => loadFbxUrl(fbxLoader, url), resolvedBases);
     if (fbxRes && fbxRes.data.animations && fbxRes.data.animations.length > 0) {
       bump(`anims/${name}.fbx`);
       loadedCount++;
@@ -395,7 +404,7 @@ export async function loadAllAssets(
       };
     }
 
-    const glbRes = await fetchWithFallback(`anims/${name}.glb`, (url) => loadGlbUrl(gltfLoader, url));
+    const glbRes = await fetchWithFallback(`anims/${name}.glb`, (url) => loadGlbUrl(gltfLoader, url), resolvedBases);
     bump(`anims/${name}.glb`);
     if (glbRes && glbRes.data.animations && glbRes.data.animations.length > 0) {
       loadedCount++;
@@ -416,7 +425,7 @@ export async function loadAllAssets(
     wrapT: THREE.Wrapping = THREE.RepeatWrapping,
     fallbackRgba: [number, number, number, number] = [128, 128, 128, 255],
   ): Promise<THREE.Texture> => {
-    const res = await fetchWithFallback(relPath, (url) => loadTextureUrl(texLoader, url));
+    const res = await fetchWithFallback(relPath, (url) => loadTextureUrl(texLoader, url), resolvedBases);
     bump(relPath);
     if (res) {
       loadedCount++;
@@ -444,7 +453,7 @@ export async function loadAllAssets(
   };
 
   const loadCharcoalPbr = async (): Promise<SlicedPbrSet> => {
-    const res = await fetchWithFallback('character_charcoal_sheet.png', loadImageUrl);
+    const res = await fetchWithFallback('character_charcoal_sheet.png', loadImageUrl, resolvedBases);
     bump('character_charcoal_sheet.png');
     if (res) {
       loadedCount++;
@@ -487,7 +496,7 @@ export async function loadAllAssets(
     animHammer,
     kanaMetaRes,
   ] = await Promise.all([
-    loadPropGlb('throne_monolith_4x3.glb'),
+    loadPropGlb('baked/throne_monolith_uv2.glb').then((g) => g ?? loadPropGlb('throne_monolith_4x3.glb')),
     loadPropGlb('brutalist_pillar_4x3.glb'),
     loadPropGlb('cultist_mask_4x3.glb'),
     loadPropGlb('cult_hammer_4x3.glb'),
@@ -503,11 +512,15 @@ export async function loadAllAssets(
     loadAnimSource('creepy_walk'),
     loadAnimSource('sprint'),
     loadAnimSource('hammer_smash'),
-    fetchWithFallback('kana/light_meta.json', async (url) => {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error(String(r.status));
-      return (await r.json()) as KanaLightMeta;
-    }).then((res) => {
+    fetchWithFallback(
+      'kana/light_meta.json',
+      async (url) => {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(String(r.status));
+        return (await r.json()) as KanaLightMeta;
+      },
+      resolvedBases,
+    ).then((res) => {
       bump('kana/light_meta.json');
       return res;
     }),
@@ -526,7 +539,7 @@ export async function loadAllAssets(
     await Promise.all(
       availableCustomKeys.map(async (customKey) => {
         try {
-          const fbxRoot = await loadFbxUrl(fbxLoader, `${ASSET_BASES[0]}anims/${customKey}.fbx`);
+          const fbxRoot = await loadFbxUrl(fbxLoader, `${primaryBase}anims/${customKey}.fbx`);
           if (fbxRoot.animations && fbxRoot.animations.length > 0) {
             customAnimSources[customKey] = {
               sourceType: 'fbx',

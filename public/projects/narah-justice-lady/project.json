@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "narah-justice-lady",
+  "title": "NARAH LORE 1",
+  "subtitle": "(7) THE JUSTICE LADY",
+  "type": "film",
+  "assetRoot": "/jlassets/",
+  "entryScene": "scenes/liminal_chamber.scene.json",
+  "entryTimeline": "timelines/narah_180s.timeline.json",
+  "renderer": {
+    "hdr": true,
+    "letterboxAspect": 2.39,
+    "shadowMapSize": 2048,
+    "giMode": "baked+rc3d",
+    "toneMappingExposure": 1.05
+  },
+  "audio": {
+    "reverbSeconds": 4.2,
+    "masterGain": 0.88
+  }
+}

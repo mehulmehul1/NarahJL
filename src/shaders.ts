@@ -97,6 +97,12 @@ export function createFilmUniforms() {
     uGiIntensity: uniform(1.0),
     /** 1.0 on SDR displays; up to 2.6 on extended-range WebGPU HDR displays. */
     uHdrHeadroom: uniform(1.0),
+    /** Live 8x procedural mineral/stone micro-detail normal & relief gain (editable in [F1] Inspector). */
+    uMicroDetailStrength: uniform(1.0),
+    /** Live damp olive-green kaayi moss/algae coverage multiplier (editable in [F1] Inspector). */
+    uKaayiCoverage: uniform(1.0),
+    /** Live dry-vs-wet roughness & weathered mineral wear contrast (editable in [F1] Inspector). */
+    uWearContrast: uniform(1.0),
   };
 }
 
@@ -218,14 +224,19 @@ export function createMirrorFloorMaterial(
     const fresnel = pow(float(1.0).sub(NdotV), 3.2);
 
     // Real artist 08_floor_grit_albedo.png (or baked NTC) modulated by Hybrid Neural macro-grime & crevice AO
-    const dryConcrete = gritAlb.mul(vec3(0.58, 0.60, 0.63)).mul(hybridGrit.albedoFactor).toVar();
+    const microFloorGrain = sin(wp.x.mul(18.5).add(cos(wp.z.mul(22.0)).mul(1.7)))
+      .mul(cos(wp.z.mul(19.5).sub(wp.x.mul(14.0))))
+      .mul(0.5)
+      .add(0.5);
+    const wearGrainMod = mix(float(1.0), mix(float(0.86), float(1.16), microFloorGrain), clamp(u.uWearContrast.mul(0.55), 0.0, 1.0));
+    const dryConcrete = gritAlb.mul(vec3(0.58, 0.60, 0.63)).mul(hybridGrit.albedoFactor).mul(wearGrainMod).toVar();
     // Damp filthy olive-green kaayi (algae) margins ringing Act 1 concrete puddles & pores
     const puddleRim = smoothstep(0.04, 0.42, wetness).mul(float(1.0).sub(smoothstep(0.45, 0.90, wetness)));
     const poreMoss = smoothstep(0.30, 0.78, float(1.0).sub(gritH).mul(0.60).add(domainWarp.w.mul(0.40)));
-    const floorKaayi = clamp(puddleRim.mul(1.35).add(wetness.mul(0.28)).mul(poreMoss), 0.0, 0.75)
+    const floorKaayi = clamp(puddleRim.mul(1.35).add(wetness.mul(0.28)).mul(poreMoss).mul(u.uKaayiCoverage), 0.0, 0.82)
       .mul(float(1.0).sub(u.uMirrorFlood));
     dryConcrete.assign(mix(dryConcrete, vec3(0.052, 0.132, 0.036), floorKaayi));
-    const wetConcrete = dryConcrete.mul(0.28);
+    const wetConcrete = dryConcrete.mul(mix(float(0.34), float(0.22), clamp(u.uWearContrast.mul(0.5), 0.0, 1.0)));
     const baseCol = mix(dryConcrete, wetConcrete, wetness);
 
     // Live 3D neural fluid caustic shimmer coupled to wave gradients & blood arterial coagulation
@@ -367,14 +378,26 @@ export function createMirrorFloorMaterial(
   );
 
   // Glossy puddles in Act I; high diffuse roughness during Painting 2 flood so scene PointLights never stamp oval glints!
-  const act1Rough = mix(hybridGrit.roughness, float(0.08), wetness.mul(0.84));
-  mat.roughnessNode = clamp(mix(act1Rough, float(0.88), u.uMirrorFlood), 0.07, 0.96);
+  const dryRoughFloor = clamp(
+    hybridGrit.roughness.sub(0.5).mul(mix(float(0.75), float(1.38), clamp(u.uWearContrast.mul(0.5), 0.0, 1.0))).add(0.5),
+    0.16,
+    0.97,
+  );
+  const act1Rough = mix(dryRoughFloor, float(0.07), wetness.mul(0.86));
+  mat.roughnessNode = clamp(mix(act1Rough, float(0.88), u.uMirrorFlood), 0.06, 0.97);
   mat.metalnessNode = mix(mix(float(0.04), float(0.24), wetness.mul(0.65)), float(0.0), u.uMirrorFlood);
 
-  // Restrained fluid normal bump (~0.08..0.16 scale, boosting on scream/impacts) keeping Painting 2 reflection razor-sharp!
+  // Restrained fluid normal bump (~0.08..0.16 scale) + 8x mineral micro-grit relief on exposed Act I stone!
+  const microGritH = sin(wp.x.mul(29.0).add(wp.z.mul(17.0)))
+    .mul(cos(wp.z.mul(31.0).sub(wp.x.mul(23.0))))
+    .mul(0.075)
+    .mul(u.uMicroDetailStrength);
   const fluidBumpScale = mix(float(0.08), float(0.17), kineticBoost).mul(u.uNeuralMix);
-  const combinedHeight = mix(hybridGrit.heightCombined, waveHeight.mul(0.5).add(0.5), wetness);
-  mat.normalNode = bumpMap(combinedHeight, mix(float(0.056), fluidBumpScale, wetness));
+  const combinedHeight = mix(clamp(hybridGrit.heightCombined.add(microGritH), 0.0, 1.0), waveHeight.mul(0.5).add(0.5), wetness);
+  mat.normalNode = bumpMap(
+    combinedHeight,
+    mix(float(0.062).mul(mix(float(0.55), float(1.35), clamp(u.uMicroDetailStrength.mul(0.5), 0.0, 1.0))), fluidBumpScale, wetness),
+  );
 
   return {
     material: mat,

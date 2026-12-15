@@ -376,6 +376,29 @@ export function createFilmWorld(
     },
   );
 
+  // Dedicated UV2-lightmapped throne material (`foil` Auto-UV2 + 512px C++17 4-bounce GI in every carved fracture!)
+  const throneStoneBakedMat = bakedGi?.hasThroneLightmap
+    ? createHybridArchitectureMaterial(
+        assets.pbr.throneStone,
+        NEURAL_THRONE_MONOLITH,
+        neuralFluid,
+        uniforms,
+        {
+          tintHex: 0xa4a8ae,
+          uvScale: 0.65,
+          useVertexColor: false,
+          bumpScale: 0.064,
+          moistureHeight: 0.78,
+          dissolveWithEclipse: false,
+          morphWithEclipse: true,
+          ntcMat: ntcThrone,
+          rc3d,
+          bakedGi,
+          bakedGiMode: 'throne_lightmap',
+        },
+      )
+    : throneStoneTriplanarMat;
+
   const daisStoneTriplanarMat = createHybridArchitectureMaterial(
     assets.pbr.throneStone,
     NEURAL_THRONE_MONOLITH,
@@ -517,7 +540,8 @@ export function createFilmWorld(
         const m = child as THREE.Mesh;
         m.castShadow = !isSoftwareGl;
         m.receiveShadow = !isSoftwareGl;
-        m.material = throneStoneTriplanarMat;
+        const hasUv1 = Boolean(m.geometry?.getAttribute('uv1'));
+        m.material = hasUv1 && bakedGi?.hasThroneLightmap ? throneStoneBakedMat : throneStoneTriplanarMat;
       }
     });
     throneGroup.add(throneClone);

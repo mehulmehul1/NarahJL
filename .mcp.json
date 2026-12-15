@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "narah-studio": {
+      "command": "npx",
+      "args": ["tsx", "tools/studio-mcp/server.ts"],
+      "env": {
+        "NARAH_STUDIO_WS_URL": "ws://127.0.0.1:3000/__studio/ws?role=mcp"
+      }
+    }
+  }
+}

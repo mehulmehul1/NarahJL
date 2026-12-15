@@ -1,0 +1,54 @@
+# NARAH STUDIO ENGINE — llms.txt
+
+> AI-Native 3D Cinema & Story-Driven Game Engine (WebGPU / WebGL2 + TSL + C++17 4-Bounce GI + 256px NTC + NeDO Cloth + Physical Set + Studio MCP).
+> Auto-generated from live Zod schemas, Validator Rules Catalog, and Studio MCP Tool Registry via `npm run docs:ai`.
+
+## Quickstart Commands
+- Dev Server (port 3000 + live `/__studio/ws` relay + JSON save): `npm run dev`
+- Static Project Validator (87 rules, E_CLIP + 1,801-frame corridor audit): `npm run validate`
+- Headless Chromium `--self-test` Scenario Runner: `npm run self-test -- --scenario public/projects/narah-justice-lady/scenarios/cinema_smoke.json`
+- Local AI-Native MCP Server (stdio -> live viewport WS): `npm run mcp`
+- Regenerate AI Docs from Code: `npm run docs:ai`
+- Re-bake C++17 4-Bounce GI + `foil` Auto-UV2 Throne: `npx tsx scripts/bake_narah_gi.ts --project public/projects/narah-justice-lady`
+- Re-bake 256x256 Hi / 64x64 Lo NTC Neural Textures: `npx tsx scripts/train_ntc_node.ts --project public/projects/narah-justice-lady`
+- Standalone `foil` Auto-UV2 Unwrapper: `npx tsx tools/foil-uv/unwrap.ts --in <src.glb> --out <uv2.glb>`
+
+## Active Projects
+- `public/projects/narah-justice-lady/` — NARAH LORE 1 — (7) THE JUSTICE LADY (Default boot: `?project=narah-justice-lady`)
+  - Manifest: `public/projects/narah-justice-lady/project.json`
+  - Entry Scene: `public/projects/narah-justice-lady/scenes/liminal_chamber.scene.json`
+  - Entry Timeline: `public/projects/narah-justice-lady/timelines/justice_lady_180s.timeline.json`
+  - Smoke Scenario: `public/projects/narah-justice-lady/scenarios/cinema_smoke.json`
+
+## Architecture & Reference Files
+- Full AI Manual: `docs/for-ai/engine-for-ai.md`
+- Engine ECS & Schemas: `src/engine/schema/` (`project.schema.ts`, `scene.schema.ts`, `timeline.schema.ts`, `prefab.schema.ts`)
+- Physical Set Engine: `src/engine/physics/` (`AutoCharacterHull.ts`, `UnifiedCollisionWorld.ts`, `PhysicalSet.ts`)
+- Gaussian Splats (WebGPU-safe): `src/engine/splats/SplatSystem.ts`
+- Static Rule Validator: `src/validator/` (`rules.ts`, `assetInspectors.ts`, `validateProject.ts`)
+- Live `[F1]` Studio Viewport Editor: `src/editor/EditorOverlay.tsx`
+- Studio MCP Server & Tool Registry: `tools/studio-mcp/server.ts`, `tools/studio-mcp/toolRegistry.ts`, `.mcp.json`
+- `foil` Auto-UV2 Pipeline: `tools/foil-uv/unwrap.ts`, `tools/foil-uv/BUILD_FOIL_WASM.md`
+
+## Tier-1 ECS Components (20)
+- transform, mesh, proceduralArchitecture, instancedMesh, material, light, camera, retargetRig, arkitFace, nedoCloth, nedoSoftBody, neuralFluid, pixelNetOptics, crowdBrain, audioSource, gradeVolume, volumetricShaft, particles, splat3d, collider
+
+## Studio MCP Tools (38 across 8 families)
+- 1. Project & Asset Tools: studio_get_project, studio_list_assets, studio_inspect_asset, studio_unwrap_uv2, studio_bake_ntc
+- 2. Scene & ECS Graph Tools: studio_get_scene_graph, studio_get_entity, studio_create_entity, studio_delete_entity, studio_patch_component, studio_instantiate_prefab, studio_snap_to_surface, studio_save_scene
+- 3. Cinema & NLE Timeline Tools: studio_list_shots, studio_upsert_shot, studio_set_camera, studio_seek_time, studio_set_playback, studio_set_grade, studio_save_timeline
+- 4. Lighting & 4-Bounce GI Tools: studio_bake_cpp_gi, studio_set_debug_view, studio_toggle_neural_pbr
+- 5. Physical Set & Neural Simulation Tools: studio_get_physical_set_status, studio_inject_fluid_impulse, studio_configure_nedo, studio_set_lookdev_mode
+- 6. Spatial Query & Vision Capture Tools: studio_query_raycast, studio_query_ground_height, studio_query_bounds, studio_capture_shot, studio_capture_contact_sheet
+- 7. Static Validator & Headless Self-Test Tools: studio_validate_project, studio_run_self_test, studio_get_console_errors, studio_get_perf_stats
+- 8. Documentation & Rule Discovery Tools: studio_get_engine_docs, studio_list_rules
+
+## Static Validator Rules (87 machine-readable codes)
+- Errors: 69 | Warnings: 18
+- Categories: schema, asset, cinema, rig, gi, physics, perf, splat
+
+## Installed Studio AI Agent Skills (4)
+- `skills/bmgd-director/SKILL.md` — Direct deterministic multi-act cinema films and story-driven 3D game sequences via *.timeline.json, Disney 12-Principles blocking, EventBus sync, and Gate-1 camera safety.
+- `skills/image-to-sculpt/SKILL.md` — Convert character and prop concept art into grounded GLBs, canonical m_<Bone> Mixamo/ANNY retarget rigs, zero-swim rest attributes, and NeDO cloth garments.
+- `skills/neural-shader-craft/SKILL.md` — Senior WebGPU TSL shader craft fusing procedural aesthetics, Pixel-Net per-pixel MLPs, and handwired symbolic-to-(W,b) weight-morphing for Narah Studio Engine.
+- `skills/reference-to-scene/SKILL.md` — Convert concept paintings or architectural references into validated *.scene.json manifests, C++17 4-bounce GI bakes, and visually verified lighting setups.

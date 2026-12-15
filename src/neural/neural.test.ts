@@ -493,8 +493,8 @@ test('baked NTC bundle exists on disk with valid schema, 10 latent PNGs, and > 2
   assert.ok(fs.existsSync(ntcJsonPath), 'public/jlassets/neural/ntc_weights.json must be baked on disk');
   const parsed = JSON.parse(fs.readFileSync(ntcJsonPath, 'utf8'));
   assert.equal(validateNtcManifest(parsed), true, 'Baked ntc_weights.json must pass validateNtcManifest');
-  assert.ok(parsed.meanPsnrDb > 25.0, `Expected mean PSNR > 25 dB, got ${parsed.meanPsnrDb}`);
-  assert.ok(parsed.totalCompressionRatio > 50.0, 'Expected >50x NTC compression ratio');
+  assert.ok(parsed.meanPsnrDb > 28.0, `Expected mean PSNR > 28 dB for 256x64 NTC, got ${parsed.meanPsnrDb}`);
+  assert.ok(parsed.totalCompressionRatio > 25.0, `Expected >25x NTC compression ratio, got ${parsed.totalCompressionRatio}`);
 
   for (const key of ['wallConcrete', 'walkwayFissure', 'throneStone', 'floorGrit', 'charcoal'] as const) {
     const entry = parsed.materials[key];

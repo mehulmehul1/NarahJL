@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "narah_justice_lady_cinema_smoke",
+  "projectId": "narah-justice-lady",
+  "mode": "film",
+  "description": "Closed-loop headless Chromium cinema smoke audit verifying 4-bounce GI, UV2 monolith throne, Physical Set anti-clipping on Taraazoo, and zero console errors across Acts I-III.",
+  "outputDir": ".self-test-out",
+  "steps": [
+    {
+      "name": "shot01_liminal_chamber",
+      "seek": 4.0,
+      "debugMode": "cinema",
+      "assertZeroConsoleErrors": true,
+      "assertNoClip": true,
+      "capturePng": "shot01_t4.png"
+    },
+    {
+      "name": "shot02_monolith_throne_taraazoo",
+      "seek": 22.0,
+      "debugMode": "cinema",
+      "assertZeroConsoleErrors": true,
+      "assertNoClip": true,
+      "capturePng": "shot02_t22_throne.png"
+    },
+    {
+      "name": "shot04_crawler_ritual",
+      "seek": 55.2,
+      "debugMode": "cinema",
+      "assertZeroConsoleErrors": true,
+      "assertNoClip": true,
+      "capturePng": "shot04_t55.png"
+    },
+    {
+      "name": "shot08_patti_eclipse",
+      "seek": 128.0,
+      "debugMode": "cinema",
+      "assertZeroConsoleErrors": true,
+      "assertNoClip": true,
+      "capturePng": "shot08_t128.png"
+    },
+    {
+      "name": "shot10_crimson_sea",
+      "seek": 160.0,
+      "debugMode": "cinema",
+      "assertZeroConsoleErrors": true,
+      "assertNoClip": true,
+      "capturePng": "shot10_t160.png"
+    },
+    {
+      "name": "shot01_raw_gi_audit",
+      "seek": 4.0,
+      "debugMode": "gi",
+      "assertZeroConsoleErrors": true,
+      "assertNoClip": false,
+      "capturePng": "shot01_raw_gi.png"
+    }
+  ]
+}

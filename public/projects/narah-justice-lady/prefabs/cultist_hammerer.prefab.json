@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "cultist_hammerer",
+  "name": "Cultist Hammerer",
+  "description": "Reusable ANNY skinned cultist prefab equipped with forged iron ritual hammer, bone mask, pauldron, and NeDO draped shroud.",
+  "tags": ["actor", "cultist", "ritual"],
+  "components": {
+    "transform": {
+      "position": [0, 0, 0],
+      "rotation": [0, 0, 0],
+      "scale": [1, 1, 1]
+    },
+    "material": {
+      "preset": "charcoalSkin",
+      "ntcKey": "charcoal",
+      "bakedGiMode": "probes",
+      "dissolveWithEclipse": false
+    },
+    "retargetRig": {
+      "skeletonAsset": "models/cultist_gaunt.glb",
+      "defaultClip": "creepy_walk",
+      "stylePersonality": "walker",
+      "targetHeightM": 1.72,
+      "zeroSwimRestAttributes": true
+    },
+    "nedoCloth": {
+      "preset": "cultist_shroud",
+      "segments": [10, 14],
+      "massKg": 0.95,
+      "pinBone": "m_Spine2",
+      "maxWindG": 0.4
+    },
+    "audioSource": {
+      "cue": "footstep_wet",
+      "spatial": true,
+      "gain": 0.72,
+      "loop": false
+    }
+  },
+  "children": [
+    {
+      "suffix": "hammer",
+      "name": "Ritual Iron Hammer",
+      "tags": ["prop", "weapon"],
+      "components": {
+        "mesh": {
+          "asset": "cult_hammer_4x3.glb",
+          "castShadow": true,
+          "receiveShadow": true,
+          "visible": true
+        },
+        "material": {
+          "preset": "forgedIron",
+          "bakedGiMode": "probes",
+          "dissolveWithEclipse": false
+        }
+      }
+    },
+    {
+      "suffix": "mask",
+      "name": "Ashen Cultist Mask",
+      "tags": ["prop", "headgear"],
+      "components": {
+        "mesh": {
+          "asset": "cultist_mask_4x3.glb",
+          "castShadow": true,
+          "receiveShadow": true,
+          "visible": true
+        },
+        "material": {
+          "preset": "throneStone",
+          "ntcKey": "throneStone",
+          "bakedGiMode": "probes",
+          "dissolveWithEclipse": false
+        }
+      }
+    }
+  ]
+}

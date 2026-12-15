@@ -48,6 +48,9 @@ export interface BakedGiMeta {
     lmClerestory: string;
     probesTube: string;
     probesClerestory: string;
+    lmThroneTube?: string;
+    lmThroneClerestory?: string;
+    throneUv2Glb?: string;
   };
   stats?: {
     bakedTriCount: number;
@@ -85,6 +88,14 @@ export interface BakedGiBundle {
   sampleBakedRectLightmapGI: (
     worldPos: any,
     rect: LightmapUvRect,
+    uFluorescentK: any,
+    uEclipseMix: any,
+  ) => any;
+  /** True when UV2-unwrapped monolith throne 4-bounce lightmaps (`lm_throne_*.bin`) are loaded. */
+  hasThroneLightmap: boolean;
+  /** Sample 4-bounce baked lightmap irradiance dedicated to the UV2-unwrapped monolith throne. */
+  sampleThroneBakedLightmapGI: (
+    uv1Node: any,
     uFluorescentK: any,
     uEclipseMix: any,
   ) => any;
@@ -384,6 +395,27 @@ export async function loadBakedGiBundle(baseUrl = '/jlassets/baked'): Promise<Ba
       shClerParsed.atlasH,
     );
 
+    // Optional dedicated 4-bounce UV2 lightmap for the sculpted Monolith Throne
+    let lmThroneTubeTex: THREE.DataTexture | null = null;
+    let lmThroneClerTex: THREE.DataTexture | null = null;
+    if (meta.files.lmThroneTube && meta.files.lmThroneClerestory) {
+      try {
+        const [tTubeBuf, tClerBuf] = await Promise.all([
+          fetch(resolveFileUrl(meta.files.lmThroneTube)).then((r) => (r.ok ? r.arrayBuffer() : null)),
+          fetch(resolveFileUrl(meta.files.lmThroneClerestory)).then((r) => (r.ok ? r.arrayBuffer() : null)),
+        ]);
+        if (tTubeBuf && tClerBuf) {
+          const tt = parseNlm1ToHalfRGBA(tTubeBuf);
+          const tc = parseNlm1ToHalfRGBA(tClerBuf);
+          lmThroneTubeTex = makeHalfFloatDataTexture(tt.data, tt.width, tt.height);
+          lmThroneClerTex = makeHalfFloatDataTexture(tc.data, tc.width, tc.height);
+        }
+      } catch {
+        lmThroneTubeTex = null;
+        lmThroneClerTex = null;
+      }
+    }
+
     // Calibrated linear GI multipliers: colored 4-bounce GI owns ~75% of Act I diffuse wrap!
     const uTubeGiGain = uniform(2.55);
     const uClerestoryGiGain = uniform(1.62);
@@ -520,18 +552,38 @@ export async function loadBakedGiBundle(baseUrl = '/jlassets/baked'): Promise<Ba
       return mul(mul(combined, uProbeGiGain), act1Weight);
     };
 
+    const sampleThroneBakedLightmapGI = (
+      uv1Node: any,
+      uFluorescentK: any,
+      uEclipseMix: any,
+    ) => {
+      if (!lmThroneTubeTex || !lmThroneClerTex) {
+        return sampleBakedLightmapGI(uv1Node, uFluorescentK, uEclipseMix);
+      }
+      const act1Weight = clamp(sub(float(1.0), mul(uEclipseMix, float(1.35))), float(0.0), float(1.0));
+      const tubeIrr = texture(lmThroneTubeTex, uv1Node).rgb;
+      const clerIrr = texture(lmThroneClerTex, uv1Node).rgb;
+      const combined = add(
+        mul(tubeIrr, mul(uFluorescentK, uTubeGiGain)),
+        mul(clerIrr, uClerestoryGiGain),
+      );
+      return mul(combined, act1Weight);
+    };
+
     return {
       meta,
       lmTubeTex,
       lmClerestoryTex,
       shTubeTex,
       shClerestoryTex,
+      hasThroneLightmap: Boolean(lmThroneTubeTex && lmThroneClerTex),
       uniforms: {
         uTubeGiGain,
         uClerestoryGiGain,
         uProbeGiGain,
       },
       sampleBakedLightmapGI,
+      sampleThroneBakedLightmapGI,
       sampleBakedRectLightmapGI,
       sampleBakedProbeSH,
       dispose: () => {
@@ -539,6 +591,8 @@ export async function loadBakedGiBundle(baseUrl = '/jlassets/baked'): Promise<Ba
         lmClerestoryTex.dispose();
         shTubeTex.dispose();
         shClerestoryTex.dispose();
+        lmThroneTubeTex?.dispose();
+        lmThroneClerTex?.dispose();
       },
     };
   } catch (err) {

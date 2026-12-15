@@ -37,6 +37,7 @@ import {
   type RetargetedClipResult,
 } from './retarget';
 import type { CultistState, JusticeLadyState, WorldTimelineState } from './timeline';
+import { resolveTaraazooAntiClip, type PhysicalSet } from './engine/physics/PhysicalSet';
 
 type AnyAnimKey = FilmAnimKey | CustomMocapKey;
 
@@ -626,6 +627,7 @@ export function createFilmCharacters(
   uniforms: FilmUniforms,
   rc3d: RadianceCascades3D,
   isSoftwareGl: boolean,
+  physicalSet?: PhysicalSet,
 ): FilmCharacters {
   const nailGeo = createForgedNailGeometry('straight');
   const nailGeoBent = createForgedNailGeometry('bent');
@@ -940,6 +942,14 @@ export function createFilmCharacters(
     attachCultistGear(cultists[id], id === 'weird');
   });
 
+  // Register tight PHAT-equivalent AutoCharacterHulls into PhysicalSet (zero manual clipping hacks!)
+  if (physicalSet) {
+    physicalSet.registerCharacterRig('justice_lady', jlRoot, jlRig.bones);
+    (Object.keys(cultists) as CultistState['id'][]).forEach((id) => {
+      physicalSet.registerCharacterRig(`cultist_${id}`, cultists[id].root, cultists[id].bones);
+    });
+  }
+
   // ============================================================================
   // 3. 10 CONFUSED ROAMING DARK PORTAL CULTISTS (Module 3 — Shots 11-12 + Step Inside)
   // ============================================================================
@@ -1224,6 +1234,12 @@ export function createFilmCharacters(
       _knotWorldPos.copy(_liveCrownPos).add(new THREE.Vector3(0, -0.05, -0.12));
     }
 
+    // Refresh live AutoCharacterHull capsules & solid throne state before prop/cloth collision
+    if (physicalSet) {
+      physicalSet.setThroneActive(t < 123.5);
+      physicalSet.world.updateAllCharacterHulls();
+    }
+
     // Gravity-stabilize the inseparable Taraazoo weighing scale under true world -Y + coupled spine wave!
     if (taraazoo.root.parent) {
       taraazoo.root.parent.getWorldQuaternion(_parentWorldQ);
@@ -1237,6 +1253,17 @@ export function createFilmCharacters(
       taraazoo.beamGroup.rotation.z = jlState.taraazooTilt + _spineState.taraazooWave * 0.45;
       taraazoo.leftPan.rotation.z = -(jlState.taraazooTilt + _spineState.taraazooWave * 0.45);
       taraazoo.rightPan.rotation.z = -(jlState.taraazooTilt + _spineState.taraazooWave * 0.45);
+
+      // Physical anti-clip guard: deflect iron pans smoothly off JL's live AutoCharacterHull thighs/torso & monolith throne!
+      if (physicalSet) {
+        resolveTaraazooAntiClip(
+          physicalSet.world,
+          taraazoo,
+          'justice_lady',
+          physicalSet.taraazooState,
+          1 / 60,
+        );
+      }
     }
 
     // Snapshot waist anchor for NeDO 4.85m sweeping Saari train
@@ -1690,34 +1717,46 @@ export function createFilmCharacters(
     out.screamIntensity = worldState.screamIntensity;
     out.eclipseMix = worldState.eclipseMix;
 
-    // Live torso & leg SDF capsule endpoints on ANNY Justice Lady
-    const bHips = justiceLady.bones['Hips'];
-    const bSpine2 = justiceLady.bones['Spine2'];
-    const bLU = justiceLady.bones['LeftUpLeg'];
-    const bLF = justiceLady.bones['LeftFoot'];
-    const bRU = justiceLady.bones['RightUpLeg'];
-    const bRF = justiceLady.bones['RightFoot'];
+    // Feed live AutoCharacterHull capsules directly into NeDO cloth solver!
+    const jlHull = physicalSet?.world.getCharacterHull('justice_lady');
+    const torsoCap = jlHull?.getCapsule('pelvis_torso');
+    const leftThighCap = jlHull?.getCapsule('left_thigh');
+    const leftShinCap = jlHull?.getCapsule('left_shin');
+    const rightThighCap = jlHull?.getCapsule('right_thigh');
+    const rightShinCap = jlHull?.getCapsule('right_shin');
 
-    if (bHips && bSpine2) {
-      bHips.getWorldPosition(out.jlTorsoA);
-      bSpine2.getWorldPosition(out.jlTorsoB);
+    if (torsoCap?.active) {
+      out.jlTorsoA.copy(torsoCap.a);
+      out.jlTorsoB.copy(torsoCap.b);
+    } else if (justiceLady.bones['Hips'] && justiceLady.bones['Spine2']) {
+      justiceLady.bones['Hips'].getWorldPosition(out.jlTorsoA);
+      justiceLady.bones['Spine2'].getWorldPosition(out.jlTorsoB);
     } else {
       out.jlTorsoA.set(jlRoot.position.x, jlRoot.position.y + 0.85, jlRoot.position.z);
       out.jlTorsoB.set(jlRoot.position.x, jlRoot.position.y + 1.40, jlRoot.position.z);
     }
-    if (bLU && bLF) {
-      bLU.getWorldPosition(out.jlLeftLegA);
-      bLF.getWorldPosition(out.jlLeftLegB);
+    if (leftThighCap?.active && leftShinCap?.active) {
+      out.jlLeftLegA.copy(leftThighCap.a);
+      out.jlLeftLegB.copy(leftShinCap.b);
+    } else if (justiceLady.bones['LeftUpLeg'] && justiceLady.bones['LeftFoot']) {
+      justiceLady.bones['LeftUpLeg'].getWorldPosition(out.jlLeftLegA);
+      justiceLady.bones['LeftFoot'].getWorldPosition(out.jlLeftLegB);
     } else {
       out.jlLeftLegA.set(jlRoot.position.x - 0.11, jlRoot.position.y + 0.82, jlRoot.position.z);
       out.jlLeftLegB.set(jlRoot.position.x - 0.11, jlRoot.position.y + 0.12, jlRoot.position.z);
     }
-    if (bRU && bRF) {
-      bRU.getWorldPosition(out.jlRightLegA);
-      bRF.getWorldPosition(out.jlRightLegB);
+    if (rightThighCap?.active && rightShinCap?.active) {
+      out.jlRightLegA.copy(rightThighCap.a);
+      out.jlRightLegB.copy(rightShinCap.b);
+    } else if (justiceLady.bones['RightUpLeg'] && justiceLady.bones['RightFoot']) {
+      justiceLady.bones['RightUpLeg'].getWorldPosition(out.jlRightLegA);
+      justiceLady.bones['RightFoot'].getWorldPosition(out.jlRightLegB);
     } else {
       out.jlRightLegA.set(jlRoot.position.x + 0.11, jlRoot.position.y + 0.82, jlRoot.position.z);
       out.jlRightLegB.set(jlRoot.position.x + 0.11, jlRoot.position.y + 0.12, jlRoot.position.z);
+    }
+    if (physicalSet) {
+      physicalSet.syncDebugOverlay();
     }
 
     // Live hero cultist shoulder shroud anchor poses (only active when visible!)

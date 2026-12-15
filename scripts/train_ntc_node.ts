@@ -17,14 +17,103 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 const ROOT_DIR = process.cwd();
-const ASSETS_DIR = path.join(ROOT_DIR, 'public', 'jlassets');
-const OUT_DIR = path.join(ASSETS_DIR, 'neural');
 
-const TRAIN_RES = 256;
-const HI_SIZE = 128;
-const LO_SIZE = 32;
+function parseNtcCliArgs(): {
+  projectId: string;
+  assetsDir: string;
+  outDir: string;
+  hiSize: number;
+  loSize: number;
+  trainRes: number;
+  steps: number;
+  batchSize: number;
+} {
+  const args = process.argv.slice(2);
+  let projectArg = 'public/projects/narah-justice-lady';
+  let hiSize = 256;
+  let loSize = 64;
+  let trainResArg = 0;
+  let steps = 540;
+  let batchSize = 6144;
+
+  const readIntArg = (flag: string, i: number): [number, number] => {
+    if (args[i] === flag && args[i + 1]) {
+      return [Number.parseInt(args[i + 1], 10), i + 1];
+    }
+    return [Number.parseInt(args[i].slice(flag.length + 1), 10), i];
+  };
+
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--project' && args[i + 1]) {
+      projectArg = args[++i];
+    } else if (args[i].startsWith('--project=')) {
+      projectArg = args[i].slice('--project='.length);
+    } else if (args[i] === '--hi-res' || args[i].startsWith('--hi-res=')) {
+      const [val, nextI] = readIntArg('--hi-res', i);
+      if (Number.isFinite(val) && val >= 32) hiSize = val;
+      i = nextI;
+    } else if (args[i] === '--lo-res' || args[i].startsWith('--lo-res=')) {
+      const [val, nextI] = readIntArg('--lo-res', i);
+      if (Number.isFinite(val) && val >= 8) loSize = val;
+      i = nextI;
+    } else if (args[i] === '--train-res' || args[i].startsWith('--train-res=')) {
+      const [val, nextI] = readIntArg('--train-res', i);
+      if (Number.isFinite(val) && val >= 64) trainResArg = val;
+      i = nextI;
+    } else if (args[i] === '--steps' || args[i].startsWith('--steps=')) {
+      const [val, nextI] = readIntArg('--steps', i);
+      if (Number.isFinite(val) && val >= 50) steps = val;
+      i = nextI;
+    } else if (args[i] === '--batch-size' || args[i].startsWith('--batch-size=')) {
+      const [val, nextI] = readIntArg('--batch-size', i);
+      if (Number.isFinite(val) && val >= 256) batchSize = val;
+      i = nextI;
+    }
+  }
+
+  let projectDir = path.isAbsolute(projectArg) ? projectArg : path.resolve(ROOT_DIR, projectArg);
+  if (!fs.existsSync(path.join(projectDir, 'project.json'))) {
+    const byId = path.join(ROOT_DIR, 'public/projects', projectArg);
+    if (fs.existsSync(path.join(byId, 'project.json'))) {
+      projectDir = byId;
+    }
+  }
+
+  let projectId = 'narah-justice-lady';
+  let assetsDir = path.join(ROOT_DIR, 'public', 'jlassets');
+  const manifestPath = path.join(projectDir, 'project.json');
+  if (fs.existsSync(manifestPath)) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as {
+      id?: string;
+      assetRoot?: string;
+    };
+    const cleanRoot = (manifest.assetRoot ?? '/jlassets/').replace(/^\/+|\/+$/g, '');
+    projectId = manifest.id ?? path.basename(projectDir);
+    assetsDir = path.join(ROOT_DIR, 'public', cleanRoot);
+  }
+
+  const trainRes = trainResArg > 0 ? trainResArg : Math.max(384, hiSize);
+  return {
+    projectId,
+    assetsDir,
+    outDir: path.join(assetsDir, 'neural'),
+    hiSize,
+    loSize,
+    trainRes,
+    steps,
+    batchSize,
+  };
+}
+
+const NTC_CONFIG = parseNtcCliArgs();
+const ASSETS_DIR = NTC_CONFIG.assetsDir;
+const OUT_DIR = NTC_CONFIG.outDir;
+
+const TRAIN_RES = NTC_CONFIG.trainRes;
+const HI_SIZE = NTC_CONFIG.hiSize;
+const LO_SIZE = NTC_CONFIG.loSize;
 const CHANNELS = 8; // [albedoR, albedoG, albedoB, normalX, normalY, height, roughness, cavityAO]
-const CHANNEL_WEIGHTS = new Float32Array([1.2, 1.2, 1.2, 2.0, 2.0, 2.0, 1.0, 1.0]);
+const CHANNEL_WEIGHTS = new Float32Array([1.2, 1.2, 1.2, 2.2, 2.2, 2.2, 1.0, 1.0]);
 
 // ============================================================================
 // 1. PURE NODE PNG DECODER & RGBA8 PNG ENCODER (ONLY `zlib`)
@@ -586,8 +675,8 @@ function trainNtcMaterial(
   const dH = new Float64Array(8);
   const dZ = new Float64Array(8);
 
-  const TOTAL_STEPS = 420;
-  const BATCH_SIZE = 4096;
+  const TOTAL_STEPS = NTC_CONFIG.steps;
+  const BATCH_SIZE = NTC_CONFIG.batchSize;
   const beta1 = 0.9;
   const beta2 = 0.999;
   const eps = 1e-8;
@@ -838,7 +927,9 @@ function main() {
   let totalCompressedBytes = 0;
   let psnrAccum = 0;
 
-  console.log('=== Pure-Node NTC Baker (Zero-PyTorch, 128x128 Hi + 32x32 Lo + 8->8->8 MLP) ===');
+  console.log(
+    `=== Pure-Node NTC Baker [${NTC_CONFIG.projectId}] (${HI_SIZE}x${HI_SIZE} Hi + ${LO_SIZE}x${LO_SIZE} Lo | train=${TRAIN_RES}px | steps=${NTC_CONFIG.steps}) ===`,
+  );
 
   for (let i = 0; i < MATERIAL_SPECS.length; i++) {
     const spec = MATERIAL_SPECS[i];
@@ -891,7 +982,7 @@ function main() {
 
   const manifest = {
     schemaVersion: 1,
-    architecture: '2-level-latent-128x32-mlp-8x8x8-tanh-sigmoid',
+    architecture: `2-level-latent-${HI_SIZE}x${LO_SIZE}-mlp-8x8x8-tanh-sigmoid`,
     channels: [
       'albedoR',
       'albedoG',

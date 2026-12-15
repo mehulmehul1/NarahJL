@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "hero_fluorescent_tube",
+  "name": "Crooked Overhead Fluorescent Fixture",
+  "description": "Hero 2.1m tilted brutalist fluorescent tube fixture with bolted steel cage, cold-sodium emitter linked to baked lm_tube channel, volumetric shaft, and ballast hum.",
+  "tags": ["lighting", "hero", "act1"],
+  "components": {
+    "transform": {
+      "position": [0.0, 5.15, -4.2],
+      "rotation": [0.0, 0.0, -0.075],
+      "scale": [1, 1, 1]
+    },
+    "mesh": {
+      "primitive": "cylinder",
+      "dimensions": [0.045, 2.1, 0.045],
+      "castShadow": false,
+      "receiveShadow": false,
+      "visible": true
+    },
+    "light": {
+      "kind": "area_tube",
+      "color": "#d8e6f2",
+      "intensity": 14.5,
+      "distance": 24.0,
+      "decay": 1.6,
+      "castShadow": true,
+      "giChannel": "lm_tube"
+    },
+    "volumetricShaft": {
+      "lengthM": 5.4,
+      "radiusTopM": 0.42,
+      "radiusBottomM": 2.65,
+      "color": "#d8e4ef",
+      "opacity": 0.16
+    },
+    "audioSource": {
+      "cue": "fluorescent_hum",
+      "spatial": true,
+      "gain": 0.48,
+      "loop": true
+    }
+  },
+  "children": [
+    {
+      "suffix": "spot_key",
+      "name": "Softened Overhead Key Spot",
+      "tags": ["lighting", "key"],
+      "components": {
+        "transform": {
+          "position": [0.0, 5.05, -4.15],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        "light": {
+          "kind": "spot",
+          "color": "#d6e2ec",
+          "intensity": 42.0,
+          "distance": 26.0,
+          "decay": 1.45,
+          "angle": 0.68,
+          "penumbra": 0.85,
+          "castShadow": true,
+          "giChannel": "lm_tube"
+        }
+      }
+    }
+  ]
+}

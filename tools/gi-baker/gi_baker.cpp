@@ -816,6 +816,17 @@ static void rasterizeLightmapGBuffer(
         cell.valid = inside ? 2 : 1;
       }
     }
+
+    // Guarantee sub-texel sculpted micro-triangles still seed their centroid texel
+    int centX = std::clamp(static_cast<int>(std::floor(((x0 + x1 + x2) / 3.0f))), 0, res - 1);
+    int centY = std::clamp(static_cast<int>(std::floor(((y0 + y1 + y2) / 3.0f))), 0, res - 1);
+    TexelGBuf& cCell = gbuf[static_cast<size_t>(centY) * res + centX];
+    if (cCell.valid == 0) {
+      cCell.pos = (t.v0 + t.v1 + t.v2) * (1.0f / 3.0f);
+      cCell.normal = normalize(t.n0 + t.n1 + t.n2);
+      cCell.chartId = t.chartId;
+      cCell.valid = 2;
+    }
   }
 }
 
@@ -918,6 +929,8 @@ int main(int argc, char** argv) {
   int bounces = 4;
   int probeX = 32, probeY = 20, probeZ = 64;
   int probeSpp = 96;
+  std::string lmPrefix = "";
+  bool skipProbes = false;
 
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
@@ -928,6 +941,8 @@ int main(int argc, char** argv) {
     else if (arg == "--spp" && i + 1 < argc) spp = std::atoi(argv[++i]);
     else if (arg == "--bounces" && i + 1 < argc) bounces = std::atoi(argv[++i]);
     else if (arg == "--probe-spp" && i + 1 < argc) probeSpp = std::atoi(argv[++i]);
+    else if (arg == "--prefix" && i + 1 < argc) lmPrefix = argv[++i];
+    else if (arg == "--skip-probes") skipProbes = true;
     else if (arg == "--probes" && i + 1 < argc) {
       std::sscanf(argv[++i], "%dx%dx%d", &probeX, &probeY, &probeZ);
     }
@@ -935,7 +950,7 @@ int main(int argc, char** argv) {
 
   if (scenePath.empty() || lightsPath.empty() || outDir.empty()) {
     std::cerr << "Usage: ./gi_baker --scene <scene.bin> --lights <lights.json> --out <out_dir> "
-                 "[--lm-res 1024] [--spp 128] [--bounces 4] [--probes 32x20x64] [--probe-spp 96]\n";
+                 "[--lm-res 1024] [--spp 128] [--bounces 4] [--probes 32x20x64] [--probe-spp 96] [--prefix throne_] [--skip-probes]\n";
     return 1;
   }
 
@@ -1015,9 +1030,10 @@ int main(int argc, char** argv) {
           if (!cell.valid) continue;
 
           Rng rng(static_cast<uint64_t>(idx) * 2654435761ULL + 1337ULL, static_cast<uint64_t>(y) * 17ULL + 1ULL);
+          Vec3 tracePos = cell.pos + cell.normal * (skipProbes ? 0.015f : 0.002f);
           Vec3 sum(0, 0, 0);
           for (int s = 0; s < spp; ++s) {
-            sum += traceIrradiancePath(bvh, group, cell.pos, cell.normal, bounces, rng);
+            sum += traceIrradiancePath(bvh, group, tracePos, cell.normal, bounces, rng);
           }
           lmImg[idx] = sum * (1.0f / static_cast<float>(spp));
         }
@@ -1041,7 +1057,7 @@ int main(int argc, char** argv) {
       encodeRGBE(lmImg[i], &rgbeBytes[i * 4]);
     }
 
-    std::string lmPath = outDir + "/lm_" + group.name + ".bin";
+    std::string lmPath = outDir + "/lm_" + lmPrefix + group.name + ".bin";
     {
       std::ofstream out(lmPath, std::ios::binary);
       const char hMagic[4] = {'N', 'L', 'M', '1'};
@@ -1051,6 +1067,13 @@ int main(int argc, char** argv) {
       out.write(reinterpret_cast<const char*>(&h), 4);
       out.write(reinterpret_cast<const char*>(&fmt), 4);
       out.write(reinterpret_cast<const char*>(rgbeBytes.data()), static_cast<std::streamsize>(rgbeBytes.size()));
+    }
+
+    if (skipProbes) {
+      double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - gStart).count();
+      std::cout << "[GI-BAKER] Group '" << group.name << "' (lightmap-only prefix='" << lmPrefix
+                << "') done in " << secs << "s | peakIrr=" << peakIrr << "\n";
+      continue;
     }
 
     // --- B. 3D L1 Spherical Harmonics Probe Volume (`probeX x probeY x probeZ`) ---

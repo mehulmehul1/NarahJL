@@ -19,6 +19,12 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@engine/*": [
+        "./src/engine/*"
+      ],
+      "@cinema/*": [
+        "./src/cinema/*"
       ]
     },
     "allowImportingTsExtensions": true,

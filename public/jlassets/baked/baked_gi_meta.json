@@ -2,8 +2,9 @@
   "version": 1,
   "baker": "gi_baker_cpp17_sah_bvh",
   "lmRes": 1024,
-  "spp": 128,
-  "probeSpp": 80,
+  "throneLmRes": 512,
+  "spp": 96,
+  "probeSpp": 64,
   "bounces": 4,
   "probeDims": [
     32,
@@ -41,24 +42,39 @@
     "zMax": 20
   },
   "stats": {
-    "totalTriangles": 10172,
+    "totalTriangles": 64176,
     "bakedTriangles": 2600,
     "occluderTriangles": 7572,
+    "throneBakedTriangles": 54004,
     "chartCount": 1300,
     "atlasUtilization": 0.2855,
     "minGutterPx": 6,
     "texelsPerMeter": 4.49
   },
+  "throneUv2": {
+    "backend": "deterministic-chart-packer",
+    "triangles": 54004,
+    "charts": 12,
+    "overlapPct": 0,
+    "flippedTriangles": 0,
+    "atlasUtilization": 0.6568,
+    "minGutterPx": 6
+  },
   "files": {
     "lmTube": "baked/lm_tube.bin",
     "lmClerestory": "baked/lm_clerestory.bin",
     "probesTube": "baked/probes_tube.bin",
-    "probesClerestory": "baked/probes_clerestory.bin"
+    "probesClerestory": "baked/probes_clerestory.bin",
+    "lmThroneTube": "baked/lm_throne_tube.bin",
+    "lmThroneClerestory": "baked/lm_throne_clerestory.bin",
+    "throneUv2Glb": "baked/throne_monolith_uv2.glb"
   },
   "fileSizesBytes": {
     "lm_tube.bin": 4194320,
     "lm_clerestory.bin": 4194320,
     "probes_tube.bin": 983080,
-    "probes_clerestory.bin": 983080
+    "probes_clerestory.bin": 983080,
+    "lm_throne_tube.bin": 1048592,
+    "lm_throne_clerestory.bin": 1048592
   }
 }

@@ -1,0 +1,835 @@
+{
+  "schemaVersion": 1,
+  "id": "narah_180s",
+  "title": "NARAH LORE 1 — (7) THE JUSTICE LADY (180s Master Cut)",
+  "duration": 180,
+  "fps": 30,
+  "evaluatorProfile": "narah_justice_lady_180s",
+  "shots": [
+    {
+      "id": 1,
+      "code": "01",
+      "title": "The Liminal Chamber",
+      "start": 0,
+      "end": 16,
+      "act": 1
+    },
+    {
+      "id": 2,
+      "code": "02",
+      "title": "Crown, Tears & Taraazoo",
+      "start": 16,
+      "end": 32,
+      "act": 1
+    },
+    {
+      "id": 3,
+      "code": "03",
+      "title": "The Unseen Sphere & First Crawler",
+      "start": 32,
+      "end": 48,
+      "act": 1
+    },
+    {
+      "id": 4,
+      "code": "04",
+      "title": "The First Strike (Jhatka)",
+      "start": 48,
+      "end": 64,
+      "act": 1
+    },
+    {
+      "id": 5,
+      "code": "05",
+      "title": "Symphony of the Ritual",
+      "start": 64,
+      "end": 82,
+      "act": 1
+    },
+    {
+      "id": 6,
+      "code": "06",
+      "title": "The Weird One",
+      "start": 82,
+      "end": 98,
+      "act": 1
+    },
+    {
+      "id": 7,
+      "code": "07",
+      "title": "The Cosmic Eclipse Awakens",
+      "start": 98,
+      "end": 118,
+      "act": 2
+    },
+    {
+      "id": 8,
+      "code": "08",
+      "title": "She Rises",
+      "start": 118,
+      "end": 136,
+      "act": 2
+    },
+    {
+      "id": 9,
+      "code": "09",
+      "title": "The Black Patti Falls",
+      "start": 136,
+      "end": 150,
+      "act": 2
+    },
+    {
+      "id": 10,
+      "code": "10",
+      "title": "The Last Nail & Blood Pool",
+      "start": 150,
+      "end": 164,
+      "act": 3
+    },
+    {
+      "id": 11,
+      "code": "11",
+      "title": "The Silence & Locked Eyes",
+      "start": 164,
+      "end": 174,
+      "act": 3
+    },
+    {
+      "id": 12,
+      "code": "12",
+      "title": "The Raised Hammer",
+      "start": 174,
+      "end": 180,
+      "act": 3
+    }
+  ],
+  "strikeEvents": [
+    {
+      "time": 55.2,
+      "actor": "crawler",
+      "intensity": 1.05,
+      "sphereBurst": "laugh",
+      "heroKineticAccent": true
+    },
+    {
+      "time": 70.4,
+      "actor": "walker",
+      "intensity": 0.82,
+      "sphereBurst": "cry"
+    },
+    {
+      "time": 76.1,
+      "actor": "sprinter",
+      "intensity": 1.18,
+      "sphereBurst": "gunshot",
+      "heroKineticAccent": true
+    },
+    {
+      "time": 129.8,
+      "actor": "relentlessA",
+      "intensity": 0.94,
+      "sphereBurst": "gasp"
+    },
+    {
+      "time": 134.1,
+      "actor": "relentlessB",
+      "intensity": 0.98,
+      "sphereBurst": "cry"
+    },
+    {
+      "time": 141.6,
+      "actor": "relentlessA",
+      "intensity": 0.9,
+      "sphereBurst": "gasp"
+    },
+    {
+      "time": 153.2,
+      "actor": "finisher",
+      "intensity": 1.38,
+      "sphereBurst": "vacuum",
+      "heroKineticAccent": true,
+      "fatal": true
+    }
+  ],
+  "captions": [
+    {
+      "start": 1.4,
+      "end": 6.2,
+      "text": "NARAH LORE 1",
+      "style": "title"
+    },
+    {
+      "start": 6.6,
+      "end": 12.8,
+      "text": "(7) THE JUSTICE LADY",
+      "style": "title"
+    },
+    {
+      "start": 21,
+      "end": 29.2,
+      "text": "\"They use to hammer nails on my head.......\"",
+      "style": "whisper"
+    },
+    {
+      "start": 35,
+      "end": 40.5,
+      "text": "The Sphere of the Universe spins silently before her — unseen, screaming.",
+      "style": "subtitle"
+    },
+    {
+      "start": 55,
+      "end": 60,
+      "text": "A single iron nail. Another final voice.",
+      "style": "subtitle"
+    },
+    {
+      "start": 85,
+      "end": 92,
+      "text": "One of them drops his nails. His hammer is broken.",
+      "style": "subtitle"
+    },
+    {
+      "start": 100,
+      "end": 107,
+      "text": "He touches the Sphere. The void opens.",
+      "style": "subtitle"
+    },
+    {
+      "start": 121,
+      "end": 128,
+      "text": "She rises from the monolith, nails raining into the mirror sea.",
+      "style": "subtitle"
+    },
+    {
+      "start": 139,
+      "end": 145.5,
+      "text": "The black patti is torn away. Eons of anguish shake the water.",
+      "style": "subtitle"
+    },
+    {
+      "start": 154,
+      "end": 161.5,
+      "text": "The last nail falls.",
+      "style": "subtitle"
+    },
+    {
+      "start": 166.5,
+      "end": 172.5,
+      "text": "Who will take the nails now?",
+      "style": "subtitle"
+    },
+    {
+      "start": 177.2,
+      "end": 179.1,
+      "text": "THE RITUAL HAS TO CONTINUE.",
+      "style": "finale"
+    },
+    {
+      "start": 179.15,
+      "end": 180,
+      "text": "THE END",
+      "style": "finale"
+    }
+  ],
+  "cameraTracks": [
+    {
+      "shotCode": "01",
+      "interpolation": "smoothstep",
+      "keyframes": [
+        {
+          "time": 0,
+          "position": [
+            0,
+            1.54,
+            7.4
+          ],
+          "target": [
+            0,
+            1.48,
+            -5.2
+          ],
+          "fov": 46,
+          "roll": 0
+        },
+        {
+          "time": 16,
+          "position": [
+            0,
+            1.62,
+            3.4
+          ],
+          "target": [
+            0,
+            1.56,
+            -5.18
+          ],
+          "fov": 42,
+          "roll": 0
+        }
+      ]
+    },
+    {
+      "shotCode": "02",
+      "interpolation": "smoothstep",
+      "keyframes": [
+        {
+          "time": 16,
+          "position": [
+            -0.68,
+            1.79,
+            -3.72
+          ],
+          "target": [
+            -0.02,
+            1.72,
+            -5.12
+          ],
+          "fov": 30,
+          "roll": 0
+        },
+        {
+          "time": 21.44,
+          "position": [
+            -0.22,
+            1.75,
+            -3.84
+          ],
+          "target": [
+            0,
+            1.67,
+            -5.1
+          ],
+          "fov": 27,
+          "roll": 0
+        },
+        {
+          "time": 27.52,
+          "position": [
+            0.48,
+            1.66,
+            -3.78
+          ],
+          "target": [
+            0.02,
+            1.61,
+            -5.08
+          ],
+          "fov": 29,
+          "roll": 0
+        },
+        {
+          "time": 32,
+          "position": [
+            0.96,
+            1.12,
+            -3.65
+          ],
+          "target": [
+            0.28,
+            1.04,
+            -5.12
+          ],
+          "fov": 34,
+          "roll": 0
+        }
+      ]
+    },
+    {
+      "shotCode": "04",
+      "interpolation": "smoothstep",
+      "keyframes": [
+        {
+          "time": 48,
+          "position": [
+            1.72,
+            1.38,
+            -2.95
+          ],
+          "target": [
+            -0.45,
+            1.6,
+            -5.08
+          ],
+          "fov": 38,
+          "roll": 0
+        },
+        {
+          "time": 53.76,
+          "position": [
+            1.36,
+            1.66,
+            -3.72
+          ],
+          "target": [
+            -0.18,
+            1.76,
+            -5.12
+          ],
+          "fov": 33,
+          "roll": 0
+        },
+        {
+          "time": 64,
+          "position": [
+            1.16,
+            1.54,
+            -3.3
+          ],
+          "target": [
+            -0.06,
+            1.68,
+            -5.16
+          ],
+          "fov": 30,
+          "roll": 0
+        }
+      ]
+    },
+    {
+      "shotCode": "08",
+      "interpolation": "smoothstep",
+      "keyframes": [
+        {
+          "time": 118,
+          "position": [
+            -3.6,
+            0.96,
+            16.4
+          ],
+          "target": [
+            4.2,
+            1.45,
+            -7.5
+          ],
+          "fov": 47,
+          "roll": 0
+        },
+        {
+          "time": 136,
+          "position": [
+            -3.2,
+            0.9,
+            18.2
+          ],
+          "target": [
+            4.7,
+            1.4,
+            -8.2
+          ],
+          "fov": 45,
+          "roll": 0
+        }
+      ]
+    },
+    {
+      "shotCode": "10",
+      "interpolation": "smoothstep",
+      "keyframes": [
+        {
+          "time": 150,
+          "position": [
+            -0.55,
+            1.38,
+            5.7
+          ],
+          "target": [
+            -2.5,
+            1.38,
+            3
+          ],
+          "fov": 38,
+          "roll": 0
+        },
+        {
+          "time": 154.76,
+          "position": [
+            -0.95,
+            1.18,
+            5.25
+          ],
+          "target": [
+            -2.5,
+            0.45,
+            3
+          ],
+          "fov": 38,
+          "roll": 0
+        },
+        {
+          "time": 164,
+          "position": [
+            -2.25,
+            7.4,
+            4.2
+          ],
+          "target": [
+            -2.4,
+            0.05,
+            3
+          ],
+          "fov": 44,
+          "roll": 0
+        }
+      ]
+    },
+    {
+      "shotCode": "12",
+      "interpolation": "smoothstep",
+      "keyframes": [
+        {
+          "time": 174,
+          "position": [
+            -0.65,
+            1.16,
+            10.2
+          ],
+          "target": [
+            -1.45,
+            1.68,
+            4.1
+          ],
+          "fov": 39,
+          "roll": 0
+        },
+        {
+          "time": 180,
+          "position": [
+            -1.15,
+            1.12,
+            8.85
+          ],
+          "target": [
+            -1.55,
+            1.78,
+            3.6
+          ],
+          "fov": 34,
+          "roll": 0
+        }
+      ]
+    }
+  ],
+  "actorTracks": [
+    {
+      "entityId": "justice_lady",
+      "beats": [
+        {
+          "start": 0,
+          "end": 118,
+          "clip": "seated_idle",
+          "positionStart": [
+            0,
+            0.72,
+            -5.18
+          ],
+          "positionEnd": [
+            0,
+            0.72,
+            -5.18
+          ],
+          "actionNote": "Stoic throne endurance under crooked fluorescent tube"
+        },
+        {
+          "start": 118,
+          "end": 122.4,
+          "clip": "stand_up",
+          "secondaryClip": "creepy_walk",
+          "positionStart": [
+            0,
+            0.72,
+            -5.18
+          ],
+          "positionEnd": [
+            0,
+            0,
+            -4.25
+          ],
+          "actionNote": "Rises from monolith as iron nails rain onto mirror floor"
+        },
+        {
+          "start": 122.4,
+          "end": 153.2,
+          "clip": "creepy_walk",
+          "secondaryClip": "stand_up",
+          "positionStart": [
+            0,
+            0,
+            -4.25
+          ],
+          "positionEnd": [
+            -2.4,
+            0,
+            3
+          ],
+          "actionNote": "Advances toward Planetary Eclipse; black patti torn away at 139.2s"
+        },
+        {
+          "start": 153.2,
+          "end": 180,
+          "clip": "death_collapse",
+          "positionStart": [
+            -2.4,
+            0,
+            3
+          ],
+          "positionEnd": [
+            -2.4,
+            0,
+            3
+          ],
+          "actionNote": "Fatal strike collapse; arterial crimson pool expands beneath crown"
+        }
+      ]
+    },
+    {
+      "entityId": "cultist_crawler",
+      "beats": [
+        {
+          "start": 34,
+          "end": 49,
+          "clip": "crawl",
+          "positionStart": [
+            -7.8,
+            0,
+            -2
+          ],
+          "positionEnd": [
+            -1.35,
+            0,
+            -4.55
+          ],
+          "actionNote": "Emerges from damp left alcove"
+        },
+        {
+          "start": 49,
+          "end": 58.5,
+          "clip": "hammer_smash",
+          "secondaryClip": "creepy_walk",
+          "positionStart": [
+            -1.35,
+            0,
+            -4.55
+          ],
+          "positionEnd": [
+            -0.66,
+            0,
+            -4.74
+          ],
+          "actionNote": "Places nail and delivers Shot 04 hero jhatka blow at 55.2s"
+        },
+        {
+          "start": 58.5,
+          "end": 64.5,
+          "clip": "crawl",
+          "positionStart": [
+            -0.66,
+            0,
+            -4.74
+          ],
+          "positionEnd": [
+            -8.2,
+            0,
+            -3.2
+          ],
+          "actionNote": "Retreats into left shadow"
+        }
+      ]
+    },
+    {
+      "entityId": "cultist_weird",
+      "beats": [
+        {
+          "start": 82,
+          "end": 94.5,
+          "clip": "creepy_walk",
+          "positionStart": [
+            -4.2,
+            0,
+            -9.2
+          ],
+          "positionEnd": [
+            0.55,
+            0,
+            -0.6
+          ],
+          "actionNote": "Drops nails with broken hammer approaching the Unseen Sphere"
+        },
+        {
+          "start": 98.5,
+          "end": 117.5,
+          "clip": "creepy_walk",
+          "positionStart": [
+            0.55,
+            0,
+            -0.6
+          ],
+          "positionEnd": [
+            3.4,
+            0,
+            1.8
+          ],
+          "actionNote": "Touches and pushes the Sphere, awakening the 21.6m Eclipse"
+        },
+        {
+          "start": 136,
+          "end": 148,
+          "clip": "creepy_walk",
+          "positionStart": [
+            -5.5,
+            0,
+            1.2
+          ],
+          "positionEnd": [
+            -2.9,
+            0,
+            2.7
+          ],
+          "actionNote": "Slips behind Justice Lady and rips black patti at 139.2s"
+        }
+      ]
+    },
+    {
+      "entityId": "cultist_finisher",
+      "beats": [
+        {
+          "start": 149.8,
+          "end": 152.45,
+          "clip": "sprint",
+          "positionStart": [
+            -8,
+            0,
+            5.8
+          ],
+          "positionEnd": [
+            -3.08,
+            0,
+            3.48
+          ],
+          "actionNote": "Final charge across mirror sea"
+        },
+        {
+          "start": 152.45,
+          "end": 155.5,
+          "clip": "hammer_smash",
+          "positionStart": [
+            -3.08,
+            0,
+            3.48
+          ],
+          "positionEnd": [
+            -3.08,
+            0,
+            3.48
+          ],
+          "actionNote": "Fatal strike at 153.2s"
+        },
+        {
+          "start": 164,
+          "end": 180,
+          "clip": "creepy_walk",
+          "positionStart": [
+            -3.5,
+            0,
+            4.5
+          ],
+          "positionEnd": [
+            -3.5,
+            0,
+            4.5
+          ],
+          "actionNote": "Silent eye-lock with Witness, then solemn hammer raise"
+        }
+      ]
+    }
+  ],
+  "worldCurves": [
+    {
+      "parameter": "fluorescentK",
+      "points": [
+        {
+          "time": 0,
+          "value": 1
+        },
+        {
+          "time": 97.6,
+          "value": 1
+        },
+        {
+          "time": 98.2,
+          "value": 1.28
+        },
+        {
+          "time": 99.6,
+          "value": 0
+        },
+        {
+          "time": 180,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "parameter": "eclipseMix",
+      "points": [
+        {
+          "time": 0,
+          "value": 0
+        },
+        {
+          "time": 99,
+          "value": 0
+        },
+        {
+          "time": 116.5,
+          "value": 1
+        },
+        {
+          "time": 180,
+          "value": 1
+        }
+      ]
+    },
+    {
+      "parameter": "mirrorFlood",
+      "points": [
+        {
+          "time": 0,
+          "value": 0
+        },
+        {
+          "time": 99.5,
+          "value": 0
+        },
+        {
+          "time": 115,
+          "value": 1
+        },
+        {
+          "time": 180,
+          "value": 1
+        }
+      ]
+    },
+    {
+      "parameter": "bloodPoolRadius",
+      "points": [
+        {
+          "time": 0,
+          "value": 0
+        },
+        {
+          "time": 153.2,
+          "value": 0
+        },
+        {
+          "time": 164,
+          "value": 5.4
+        },
+        {
+          "time": 180,
+          "value": 6.2
+        }
+      ]
+    }
+  ]
+}

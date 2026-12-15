@@ -561,6 +561,24 @@ function sampleTriplanarPbr(
 }
 
 /**
+ * Afterlight-style 8x-frequency procedural mineral/stone micro-detail normal & pore relief
+ * (zero texture reads — adds crisp sub-centimeter chisel/aggregate texture at macro close-ups!).
+ */
+function evalMicroMineralRelief(pos3: Vec3Node, freq = 8.0) {
+  const q1 = pos3.mul(float(freq * 2.1));
+  const q2 = pos3.mul(float(freq * 4.7));
+  const g1 = sin(q1.x.add(cos(q1.y.mul(1.37)).mul(1.4))).mul(cos(q1.z.add(sin(q1.x.mul(1.21)).mul(1.2))));
+  const g2 = sin(q2.y.sub(q2.x.mul(1.13))).mul(cos(q2.z.mul(1.29).add(q2.y.mul(0.87))));
+  const microH = clamp(g1.mul(0.32).add(g2.mul(0.18)).add(0.5), 0.0, 1.0);
+  const microN = vec3(
+    cos(q1.x.mul(1.15).add(q2.z)).mul(0.24).add(sin(q2.x.sub(q1.y)).mul(0.14)),
+    sin(q1.y.mul(1.23).sub(q2.x)).mul(0.24).add(cos(q2.y.add(q1.z)).mul(0.14)),
+    float(1.0),
+  );
+  return { microH, microN };
+}
+
+/**
  * True 3-channel world-to-view normal perturbation combining decoded artist/NTC normals `(nx, ny, nz)`
  * with fine height-field micro-bump derivatives (`bumpMap`) so macro close-ups & grazing chamber
  * PMREM reflections stay tack-sharp across concrete, chiseled throne stone, hammered iron & charcoal skin!
@@ -605,7 +623,7 @@ function applyFrontierGiAndDebug(
   albedoGiFloor = 0.22,
   bakedOpts?: {
     bakedGi?: BakedGiBundle | null;
-    mode?: 'lightmap' | 'probes' | 'rect';
+    mode?: 'lightmap' | 'throne_lightmap' | 'probes' | 'rect';
     rect?: LightmapUvRect;
     bakedAlbedoScale?: number;
     bakedGiFloor?: number;
@@ -625,6 +643,10 @@ function applyFrontierGiAndDebug(
     const bg = bakedOpts.bakedGi;
     if (bakedOpts.mode === 'lightmap') {
       bakedGiIrr = bg.sampleBakedLightmapGI(uv(1), u.uFluorescentK, u.uEclipseMix);
+    } else if (bakedOpts.mode === 'throne_lightmap' && bg.hasThroneLightmap) {
+      const throneLm = bg.sampleThroneBakedLightmapGI(uv(1), u.uFluorescentK, u.uEclipseMix);
+      const probeBounce = bg.sampleBakedProbeSH(wp, wn, u.uFluorescentK, u.uEclipseMix).mul(0.38);
+      bakedGiIrr = throneLm.max(probeBounce);
     } else if (bakedOpts.mode === 'rect' && bakedOpts.rect) {
       bakedGiIrr = bg.sampleBakedRectLightmapGI(wp, bakedOpts.rect, u.uFluorescentK, u.uEclipseMix);
     } else {
@@ -681,7 +703,7 @@ export function createHybridArchitectureMaterial(
     ntcMat?: NtcLoadedMaterial | null;
     rc3d?: RadianceCascades3D;
     bakedGi?: BakedGiBundle | null;
-    bakedGiMode?: 'lightmap' | 'probes';
+    bakedGiMode?: 'lightmap' | 'throne_lightmap' | 'probes';
     giScale?: number;
     giAlbedoFloor?: number;
   } = {},
@@ -758,14 +780,45 @@ export function createHybridArchitectureMaterial(
       .add(poreCreep.mul(0.36)),
   );
   const kaayiMask = clamp(
-    kaayiBand.mul(kaayiPatch).mul(float(0.42).add(liveFloorWet.mul(0.58)).add(hybrid.creviceMask.mul(0.35))),
+    kaayiBand
+      .mul(kaayiPatch)
+      .mul(float(0.42).add(liveFloorWet.mul(0.58)).add(hybrid.creviceMask.mul(0.35)))
+      .mul(u.uKaayiCoverage),
+    0.0,
+    1.0,
+  );
+
+  // 8x-frequency mineral micro-detail relief & dry-vs-wet wear contrast
+  const microRelief = evalMicroMineralRelief(wp, 8.0);
+  const microGain = clamp(u.uMicroDetailStrength, 0.0, 2.5);
+  const wearGain = clamp(u.uWearContrast, 0.0, 2.5);
+  const sharpNormal = normalize(
+    pbr.normal.add(vec3(microRelief.microN.x, microRelief.microN.y, float(0.0)).mul(float(0.42).mul(microGain))),
+  );
+  const sharpHeight = clamp(
+    hybrid.heightCombined.add(microRelief.microH.sub(0.5).mul(float(0.24).mul(microGain))),
     0.0,
     1.0,
   );
 
   const surfaceColor = Fn(() => {
     // Base artist concrete albedo tinted + modulated by neural non-repeating macro-grime & cavity AO
-    const baseCol = pbr.albedo.mul(color(tintHex)).mul(hybrid.albedoFactor).toVar();
+    const microPoreTint = mix(
+      float(1.0),
+      mix(float(0.84), float(1.18), microRelief.microH),
+      clamp(microGain.mul(0.45), 0.0, 0.9),
+    );
+    const wearCreviceMul = mix(
+      float(1.0),
+      mix(float(0.76), float(1.22), sharpHeight),
+      clamp(wearGain.mul(0.42), 0.0, 0.9),
+    );
+    const baseCol = pbr.albedo
+      .mul(color(tintHex))
+      .mul(hybrid.albedoFactor)
+      .mul(microPoreTint)
+      .mul(wearCreviceMul)
+      .toVar();
 
     // Preserve sculpted cavity vertex colors on brutalist_pillar_4x3.glb without crushing mid-shaft stone relief!
     if (useVC) {
@@ -774,12 +827,12 @@ export function createHybridArchitectureMaterial(
     }
 
     // Capillary moisture creep darkens pores & lower concrete into glossy wet basalt-slate
-    const wetDarken = mix(float(1.0), float(0.34), capillaryWet);
+    const wetDarken = mix(float(1.0), mix(float(0.42), float(0.24), clamp(wearGain.mul(0.5), 0.0, 1.0)), capillaryWet);
     baseCol.mulAssign(wetDarken);
 
     // Main brutalist chamber filthy damp olive-green kaayi (algae/moss) decay in wet pores & lower stone!
     const kaayiCol = mix(vec3(0.032, 0.064, 0.024), vec3(0.056, 0.098, 0.038), poreCreep);
-    baseCol.assign(mix(baseCol, kaayiCol, kaayiMask.mul(0.56)));
+    baseCol.assign(mix(baseCol, kaayiCol, kaayiMask.mul(0.58)));
 
     // Crevice-first Shot 07 Eclipse oxidized moss stipple & void darkening bleeding from cracks!
     if (morphEclipse) {
@@ -800,8 +853,8 @@ export function createHybridArchitectureMaterial(
   applyFrontierGiAndDebug(
     mat,
     archCol,
-    pbr.normal,
-    hybrid.heightCombined,
+    sharpNormal,
+    sharpHeight,
     u,
     options.rc3d,
     options.giScale ?? 1.65,
@@ -812,20 +865,25 @@ export function createHybridArchitectureMaterial(
       bakedAlbedoScale: 1.24,
     },
   );
+  const dryWearRough = clamp(
+    hybrid.roughness.sub(0.5).mul(mix(float(0.72), float(1.42), clamp(wearGain.mul(0.5), 0.0, 1.0))).add(0.5),
+    0.18,
+    0.97,
+  );
   mat.roughnessNode = clamp(
     mix(
-      mix(hybrid.roughness.mul(1.08), float(0.11), capillaryWet.mul(0.88)),
-      float(0.62),
+      mix(dryWearRough.mul(1.06), float(0.10), capillaryWet.mul(0.90)),
+      float(0.60),
       kaayiMask.mul(0.45),
     ),
-    0.10,
+    0.09,
     0.97,
   );
   mat.normalNode = buildTrueNormalViewNode(
-    pbr.normal,
-    hybrid.heightCombined,
-    float(0.68),
-    float(bumpScale),
+    sharpNormal,
+    sharpHeight,
+    float(0.72).mul(mix(float(0.65), float(1.25), clamp(microGain.mul(0.5), 0.0, 1.0))),
+    float(bumpScale).mul(mix(float(0.55), float(1.45), clamp(microGain.mul(0.5), 0.0, 1.0))),
   );
 
   if (dissolve) {
@@ -897,17 +955,20 @@ export function createHybridFissureWalkwayMaterial(
 
   const domain = evalNeuralDomainWarp(wp, 0.35);
 
+  const walkMicro = evalMicroMineralRelief(wp, 8.0);
   const walkwayColor = Fn(() => {
     // Non-repeating macro concrete weathering over real artist walkway PNG / NTC
     const macroGrime = mix(float(1.0), mix(float(0.74), float(1.14), domain.w), u.uNeuralMix);
-    const concreteSlab = albTex.mul(vec3(0.62, 0.64, 0.66)).mul(macroGrime).toVar();
+    const microWalkTint = mix(float(1.0), mix(float(0.86), float(1.15), walkMicro.microH), clamp(u.uWearContrast.mul(0.45), 0.0, 0.9));
+    const concreteSlab = albTex.mul(vec3(0.62, 0.64, 0.66)).mul(macroGrime).mul(microWalkTint).toVar();
 
     // Damp filthy olive-green kaayi clinging to the wet fissure shoulders & edge cracks
     const fissureShoulder = smoothstep(0.06, 0.52, crackMask).mul(float(1.0).sub(smoothstep(0.45, 0.85, crackMask)));
     const walkKaayi = fissureShoulder
       .add(smoothstep(0.55, 0.96, abs(pUV.x.sub(0.5)).mul(2.0)).mul(0.55))
-      .mul(smoothstep(0.32, 0.80, domain.w.mul(0.65).add(float(1.0).sub(hTex).mul(0.35))));
-    concreteSlab.assign(mix(concreteSlab, vec3(0.055, 0.135, 0.036), clamp(walkKaayi, 0.0, 0.72)));
+      .mul(smoothstep(0.32, 0.80, domain.w.mul(0.65).add(float(1.0).sub(hTex).mul(0.35))))
+      .mul(u.uKaayiCoverage);
+    concreteSlab.assign(mix(concreteSlab, vec3(0.055, 0.135, 0.036), clamp(walkKaayi, 0.0, 0.80)));
 
     // Jet ink-black liquid meniscus inside the fissure, physically pulsing with live handwiredFluid!
     const fluidShimmer = abs(fluidWave).mul(0.28).add(fluidSlope.mul(0.45)).mul(u.uNeuralMix);
@@ -919,20 +980,32 @@ export function createHybridFissureWalkwayMaterial(
   });
 
   const walkCol = walkwayColor();
-  const bumpHeight = mix(hTex, float(0.12).add(fluidWave.mul(0.32).mul(u.uNeuralMix)), crackMask);
-  applyFrontierGiAndDebug(mat, walkCol, normTex, bumpHeight, u, rc3d, 1.55, 0.18, {
+  const walkSharpNorm = normalize(
+    normTex.add(vec3(walkMicro.microN.x, walkMicro.microN.y, float(0.0)).mul(float(0.32).mul(u.uMicroDetailStrength))),
+  );
+  const bumpHeight = mix(
+    clamp(hTex.add(walkMicro.microH.sub(0.5).mul(float(0.18).mul(u.uMicroDetailStrength))), 0.0, 1.0),
+    float(0.12).add(fluidWave.mul(0.32).mul(u.uNeuralMix)),
+    crackMask,
+  );
+  applyFrontierGiAndDebug(mat, walkCol, walkSharpNorm, bumpHeight, u, rc3d, 1.55, 0.18, {
     bakedGi,
     mode: 'rect',
     rect: bakedGi?.meta.walkwayLightmapRect,
     bakedAlbedoScale: 1.22,
   });
   mat.roughnessNode = clamp(
-    mix(mix(float(0.88), float(0.68), hTex), mix(float(0.44), float(0.36), u.uNeuralMix), crackMask),
-    0.30,
+    mix(mix(float(0.90), float(0.62), hTex), mix(float(0.42), float(0.32), u.uNeuralMix), crackMask),
+    0.26,
     0.96,
   );
   mat.metalnessNode = mix(float(0.04), float(0.05), crackMask);
-  mat.normalNode = bumpMap(bumpHeight, float(0.072));
+  mat.normalNode = buildTrueNormalViewNode(
+    walkSharpNorm,
+    bumpHeight,
+    float(0.55).mul(mix(float(0.6), float(1.2), clamp(u.uMicroDetailStrength.mul(0.5), 0.0, 1.0))),
+    float(0.072).mul(mix(float(0.6), float(1.35), clamp(u.uMicroDetailStrength.mul(0.5), 0.0, 1.0))),
+  );
   mat.opacityNode = float(1.0).sub(smoothstep(0.12, 0.78, u.uMirrorFlood));
 
   return mat;
@@ -1020,17 +1093,27 @@ export function createHybridSkinnedCharcoalMaterial(
     return baseSoot.add(rimCol.mul(fresnel).mul(topRimMask).mul(rimStrength).mul(rimNeuralBoost));
   });
 
-  const charHeight = clamp(pbr.height.add(charNet.y.mul(0.16).mul(u.uNeuralMix)), 0.0, 1.0);
+  const charMicro = evalMicroMineralRelief(restPos.mul(3.5), 8.0);
+  const charHeight = clamp(
+    pbr.height
+      .add(charNet.y.mul(0.16).mul(u.uNeuralMix))
+      .add(charMicro.microH.sub(0.5).mul(0.09).mul(u.uMicroDetailStrength)),
+    0.0,
+    1.0,
+  );
+  const charSharpNorm = normalize(
+    pbr.normal.add(vec3(charMicro.microN.x, charMicro.microN.y, float(0.0)).mul(float(0.18).mul(u.uMicroDetailStrength))),
+  );
   // Real 4-bounce L1 SH probe GI (Act I) + 3D RC-GI (Act II/III & arterial crimson blood bounce on Shot 10!)
-  applyFrontierGiAndDebug(mat, charColor(), pbr.normal, charHeight, u, options.rc3d, 2.25, 0.36, {
+  applyFrontierGiAndDebug(mat, charColor(), charSharpNorm, charHeight, u, options.rc3d, 2.25, 0.36, {
     bakedGi: options.bakedGi,
     mode: 'probes',
     bakedAlbedoScale: 1.62,
     bakedGiFloor: 0.024,
   });
   mat.roughnessNode = clamp(
-    mix(pbr.roughness, pbr.roughness.add(charNet.w.mul(0.14)).sub(0.04), u.uNeuralMix),
-    0.34,
+    mix(pbr.roughness, pbr.roughness.add(charNet.w.mul(0.14).mul(u.uWearContrast)).sub(0.04), u.uNeuralMix),
+    0.30,
     0.95,
   );
   // Subtle damp-brow / tear / collarbone sweat clearcoat catching the bespoke chamber PMREM!
@@ -1038,10 +1121,10 @@ export function createHybridSkinnedCharcoalMaterial(
   mat.clearcoatNode = dampSkinMask.mul(0.20).mul(float(1.0).sub(u.uEclipseMix.mul(0.6)));
   mat.clearcoatRoughnessNode = float(0.30);
   mat.normalNode = buildTrueNormalViewNode(
-    pbr.normal,
+    charSharpNorm,
     charHeight,
-    mix(float(0.14), float(0.24), u.uNeuralMix),
-    mix(float(0.008), float(0.015), u.uNeuralMix),
+    mix(float(0.16), float(0.28), u.uNeuralMix).mul(mix(float(0.65), float(1.3), clamp(u.uMicroDetailStrength.mul(0.5), 0.0, 1.0))),
+    mix(float(0.009), float(0.018), u.uNeuralMix).mul(mix(float(0.65), float(1.35), clamp(u.uMicroDetailStrength.mul(0.5), 0.0, 1.0))),
   );
   return mat;
 }

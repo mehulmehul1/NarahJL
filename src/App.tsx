@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { mountJusticeLadyFilm, type FilmController, type FilmHudSnapshot } from './filmApp';
 import { FILM_DURATION, SHOTS, formatTimecode } from './timeline';
+import { parseProjectIdFromSearch } from '@engine/ecs';
 import StudioDock from './components/StudioDock';
+import { EditorOverlay } from './editor';
 import {
   STUDIO_LIGHT_LABELS,
   createInitialStudioHudState,
@@ -34,6 +36,11 @@ const APP_MODES: readonly { id: AppMode; label: string; keyHint: string }[] = [
 const LIGHT_PRESETS: readonly StudioLightPreset[] = ['studio', 'act1', 'act2', 'act3'];
 
 const INITIAL_HUD: FilmHudSnapshot = {
+  projectId: 'narah-justice-lady',
+  projectTitle: 'NARAH LORE 1',
+  projectSubtitle: '(7) THE JUSTICE LADY',
+  duration: FILM_DURATION,
+  shots: SHOTS,
   loaded: false,
   loadProgress: 0,
   loadLabel: 'Initializing WebGPU cinema stage...',
@@ -84,8 +91,11 @@ export default function App() {
   const [hud, setHud] = useState<FilmHudSnapshot>(INITIAL_HUD);
   const [dockVisible, setDockVisible] = useState(true);
   const [dockPinnedHidden, setDockPinnedHidden] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const editorOpenRef = useRef(false);
 
   modeRef.current = hud.mode;
+  editorOpenRef.current = editorOpen;
 
   // Mount Three.js WebGPURenderer once in isolated ref container
   useEffect(() => {
@@ -94,6 +104,7 @@ export default function App() {
 
     const params = new URLSearchParams(window.location.search);
     const initialMode = parseModeFromSearch(window.location.search);
+    const projectId = parseProjectIdFromSearch(window.location.search, 'narah-justice-lady');
     const tParam = params.get('t');
     const initialTime = tParam !== null && !Number.isNaN(Number(tParam)) ? Number(tParam) : 0;
     const autostart =
@@ -105,7 +116,7 @@ export default function App() {
       (snap) => {
         if (!cancelled) setHud(snap);
       },
-      { initialTime, autostart, initialMode },
+      { initialTime, autostart, initialMode, projectId },
     ).then((ctrl) => {
       if (cancelled) {
         ctrl.dispose();
@@ -156,13 +167,51 @@ export default function App() {
     };
   }, [dockPinnedHidden, hud.mode]);
 
-  // Global Keyboard Shortcuts (1/2/3/4 space switch, H hide dock, Film hotkeys guarded to Film mode)
+  // Global Keyboard Shortcuts (F1 Studio Editor, 1/2/3/4 space switch, H hide dock, Film hotkeys)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const ctrl = controllerRef.current;
+      if (e.code === 'F1') {
+        e.preventDefault();
+        setEditorOpen((prev) => {
+          const next = !prev;
+          ctrl?.setEditorOpen(next);
+          return next;
+        });
+        return;
+      }
+
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const ctrl = controllerRef.current;
       if (!ctrl) return;
+
+      // Gizmo hotkeys when [F1] Studio Editor is open
+      if (editorOpenRef.current) {
+        if (e.code === 'KeyW') {
+          ctrl.setTransformMode('translate');
+          return;
+        } else if (e.code === 'KeyE') {
+          ctrl.setTransformMode('rotate');
+          return;
+        } else if (e.code === 'KeyR') {
+          ctrl.setTransformMode('scale');
+          return;
+        } else if (e.code === 'Space') {
+          e.preventDefault();
+          ctrl.togglePlay();
+          return;
+        } else if (e.code === 'KeyN') {
+          ctrl.toggleNeuralPbr();
+          return;
+        } else if (e.code === 'KeyI') {
+          ctrl.cycleDebugMode();
+          return;
+        } else if (e.code === 'End') {
+          e.preventDefault();
+          ctrl.snapSelectedToSurface();
+          return;
+        }
+      }
 
       if (e.code === 'Digit1') {
         ctrl.setMode('film');
@@ -212,14 +261,15 @@ export default function App() {
   }, []);
 
   const isFilmMode = hud.mode === 'film';
-  const showControls = dockVisible && !dockPinnedHidden;
-  const showHeader = !isFilmMode || showControls;
+  const showControls = !editorOpen && dockVisible && !dockPinnedHidden;
+  const showHeader = !editorOpen && (!isFilmMode || showControls);
   const ctrl = controllerRef.current;
 
   return (
     <div
       className="relative w-screen h-screen overflow-hidden bg-black text-neutral-100"
       data-testid="film-viewport"
+      data-project={hud.projectId}
       data-space={hud.mode}
       data-state={hud.loaded ? (hud.playing ? 'playing' : 'paused') : 'loading'}
       data-shot={hud.shotCode}
@@ -232,8 +282,8 @@ export default function App() {
       {/* Isolated WebGPU / WebGL2 Canvas Mount (Zero React sibling churn) */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
-      {/* 2.39:1 Anamorphic Cinema Letterbox Bars (Film mode only) */}
-      {isFilmMode && hud.letterbox && !hud.surveillance && (
+      {/* 2.39:1 Anamorphic Cinema Letterbox Bars (Film mode only, hidden when [F1] Editor open) */}
+      {isFilmMode && hud.letterbox && !hud.surveillance && !editorOpen && (
         <>
           <div
             aria-hidden="true"
@@ -271,12 +321,16 @@ export default function App() {
         {/* Zone 1: Quiet Wordmark */}
         <div className="flex items-baseline gap-2.5 text-xs tracking-wider text-neutral-200/90 shrink-0">
           <span className="font-monument text-sm tracking-[0.22em] text-neutral-100 whitespace-nowrap">
-            NARAH LORE 1
+            {hud.projectTitle}
           </span>
-          <span aria-hidden="true" className="text-neutral-600 hidden lg:inline">·</span>
-          <span className="font-screenplay text-neutral-400 hidden lg:inline whitespace-nowrap">
-            (7) THE JUSTICE LADY
-          </span>
+          {hud.projectSubtitle && (
+            <>
+              <span aria-hidden="true" className="text-neutral-600 hidden lg:inline">·</span>
+              <span className="font-screenplay text-neutral-400 hidden lg:inline whitespace-nowrap">
+                {hud.projectSubtitle}
+              </span>
+            </>
+          )}
         </div>
 
         {/* Zone 2: Single-line Film | Gym | Zoo | Museum Mode Switcher */}
@@ -397,10 +451,10 @@ export default function App() {
           aria-live="polite"
         >
           <p className="font-monument text-xs tracking-[0.35em] text-neutral-400 mb-3">
-            NARAH LORE 1
+            {hud.projectTitle}
           </p>
           <h1 className="font-screenplay text-xl md:text-2xl tracking-[0.22em] text-neutral-100 mb-6">
-            (7) THE JUSTICE LADY
+            {hud.projectSubtitle}
           </h1>
           <div className="w-64 h-[2px] bg-neutral-800 overflow-hidden mb-3">
             <div
@@ -415,7 +469,7 @@ export default function App() {
       )}
 
       {/* Collapsed HUD Restore Tab */}
-      {hud.loaded && dockPinnedHidden && (
+      {hud.loaded && dockPinnedHidden && !editorOpen && (
         <button
           type="button"
           onClick={() => {
@@ -452,7 +506,7 @@ export default function App() {
             {/* Row 1: 12-Shot Clickable Chapter Markers + Precision NLE Scrubber */}
             <div className="mb-2.5">
               <div className="flex items-center justify-between gap-1 mb-1.5 overflow-x-auto">
-                {SHOTS.map((s) => {
+                {hud.shots.map((s) => {
                   const active = hud.shotId === s.id;
                   return (
                     <button
@@ -481,14 +535,14 @@ export default function App() {
                   type="range"
                   aria-label="Film timeline scrubber"
                   min={0}
-                  max={FILM_DURATION}
+                  max={hud.duration}
                   step={0.05}
                   value={hud.time}
                   onChange={(e) => ctrl?.seek(Number(e.target.value))}
                   className="cinema-scrubber flex-1"
                 />
                 <span className="font-screenplay text-xs tabular-nums text-neutral-400 whitespace-nowrap shrink-0">
-                  {formatTimecode(FILM_DURATION)}
+                  {formatTimecode(hud.duration)}
                 </span>
               </div>
             </div>
@@ -636,6 +690,16 @@ export default function App() {
           )}
         </div>
       )}
+      {/* Live In-Engine [F1] Studio Viewport Editor (completely hidden in normal Cinema mode) */}
+      <EditorOverlay
+        open={editorOpen && hud.loaded}
+        hud={hud}
+        ctrl={ctrl}
+        onClose={() => {
+          setEditorOpen(false);
+          ctrl?.setEditorOpen(false);
+        }}
+      />
     </div>
   );
 }
