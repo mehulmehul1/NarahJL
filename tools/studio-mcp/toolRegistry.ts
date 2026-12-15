@@ -99,6 +99,34 @@ export const STUDIO_MCP_TOOLS = [
       steps: z.number().int().min(100).max(2000).default(540).describe('Coordinate-MLP optimization steps per material.'),
     },
   },
+  {
+    name: 'studio_bake_single_ntc_material',
+    family: 'project_asset',
+    execution: 'local-cli',
+    description: 'Distill a single custom 4-map PBR directory (albedo/normal/height/roughness PNGs) into a 256x256 Hi / 64x64 Lo NTC latent pyramid merged into ntc_weights.json.',
+    inputShape: {
+      projectId: ProjectIdArg,
+      materialKey: z.string().regex(/^[a-zA-Z0-9_-]{2,48}$/).describe('Unique NTC material key.'),
+      inputDir: z.string().min(1).describe('Workspace-relative directory containing albedo.png, normal.png, height.png (and optional roughness.png).'),
+      steps: z.number().int().min(100).max(1200).default(240).describe('Coordinate-MLP optimization steps.'),
+    },
+  },
+  {
+    name: 'studio_import_external_asset',
+    family: 'project_asset',
+    execution: 'local-cli',
+    description: 'Import an external Sand3D, Image-to-Sculpt, 3DGRUT, or SuperSplat asset (.glb/.spz/.ply/.splat) with Pre-Check, foil UV2 auto-unwrap, and SurfaceSnap registration.',
+    inputShape: {
+      projectId: ProjectIdArg,
+      inputPath: z.string().min(1).describe('Workspace-relative path to source .glb, .spz, .ply, or .splat file.'),
+      entityId: z.string().regex(/^[a-z0-9_-]{2,64}$/).describe('Unique lowercase entity ID to register in the scene.'),
+      name: z.string().optional().describe('Optional display name.'),
+      sourceKind: z.enum(['sand3d', 'image-to-sculpt', '3dgrut', 'supersplat', 'generic']).default('generic').describe('Authoring pipeline origin tag.'),
+      position: Vec3Arg.optional().describe('Initial world position [x, y, z].'),
+      snapToSurface: z.boolean().default(true).describe('Drop imported mesh flush onto physical set surface.'),
+      autoUnwrapUv2: z.boolean().default(true).describe('Automatically run foil UV2 unwrap when GLB lacks TEXCOORD_1.'),
+    },
+  },
 
   // ── 2. SCENE & ECS (8 tools) ───────────────────────────────────────────────
   {
@@ -264,6 +292,53 @@ export const STUDIO_MCP_TOOLS = [
       projectId: ProjectIdArg,
     },
   },
+  {
+    name: 'studio_list_motion_bricks',
+    family: 'cinema_timeline',
+    execution: 'hybrid',
+    description: 'List all composable body-part MotionBricks (full, lowerBody, torsoHead, leftArm, rightArm) on the active timeline.',
+    inputShape: {
+      projectId: ProjectIdArg,
+      actorId: z.string().optional().describe('Optional actor entity ID filter (e.g. "justice_lady").'),
+    },
+  },
+  {
+    name: 'studio_upsert_motion_brick',
+    family: 'cinema_timeline',
+    execution: 'viewport-ws',
+    description: 'Create or update a composable MotionBrick track clip live on an actor with PoseInertializer zero-pop easing.',
+    inputShape: {
+      id: z.string().min(1).describe('Unique MotionBrick ID.'),
+      actorId: z.string().min(1).describe('Target actor entity ID (e.g. "justice_lady").'),
+      track: z.enum(['full', 'lowerBody', 'torsoHead', 'leftArm', 'rightArm']).describe('Independent body-part bone mask lane.'),
+      source: z.string().min(1).describe('Preset name, FBX clip key, or .bvh path under assetRoot.'),
+      prompt: z.string().optional().describe('Optional natural-language director prompt.'),
+      startT: z.number().min(0).describe('Brick start time in seconds.'),
+      endT: z.number().min(0.1).describe('Brick end time in seconds.'),
+      easeIn: z.number().min(0).max(10).default(0.35).describe('Fade-in blend duration in seconds.'),
+      easeOut: z.number().min(0).max(10).default(0.35).describe('Fade-out blend duration in seconds.'),
+      weight: z.number().min(0).max(1).default(1.0).describe('Layer blend weight [0..1].'),
+      loop: z.boolean().default(false).describe('Loop clip over interval.'),
+      speed: z.number().min(0.1).max(4).default(1.0).describe('Playback speed multiplier.'),
+      enabled: z.boolean().default(true).describe('Enable or mute brick live.'),
+    },
+  },
+  {
+    name: 'studio_generate_motion_brick',
+    family: 'cinema_timeline',
+    execution: 'local-cli',
+    description: 'Call the optional NVlabs/motionbricks PyTorch sidecar (MOTIONBRICKS_SERVER_URL) to synthesize a new .bvh brick, verify ANNY retargeting, and upsert it into the timeline.',
+    inputShape: {
+      projectId: ProjectIdArg,
+      brickId: z.string().regex(/^[a-zA-Z0-9_-]{2,64}$/).describe('Unique brick ID for the generated .bvh file.'),
+      actorId: z.string().min(1).describe('Target actor entity ID.'),
+      track: z.enum(['full', 'lowerBody', 'torsoHead', 'leftArm', 'rightArm']).describe('Body-part track lane.'),
+      prompt: z.string().min(3).describe('Natural-language motion prompt for NVlabs/motionbricks diffusion.'),
+      startT: z.number().min(0).describe('Start timestamp in seconds.'),
+      endT: z.number().min(0.5).describe('End timestamp in seconds.'),
+      seed: z.number().int().default(42).describe('Deterministic diffusion seed.'),
+    },
+  },
 
   // ── 4. LIGHTING & GI (3 tools) ─────────────────────────────────────────────
   {
@@ -332,6 +407,26 @@ export const STUDIO_MCP_TOOLS = [
     description: 'Switch the live viewport workspace between Film, Gym, Zoo, and Museum.',
     inputShape: {
       mode: z.enum(['film', 'gym', 'zoo', 'museum']).describe('Target workspace mode.'),
+    },
+  },
+  {
+    name: 'studio_inspect_character_rig',
+    family: 'physics_neural',
+    execution: 'viewport-ws',
+    description: 'Inspect a rigged character (CharBaby lookdev): ANNY bone count/names, held prop sockets, AutoCharacterHull capsules, PhysSkin cache status, and available ARKit morph targets.',
+    inputShape: {
+      actorId: z.string().min(1).default('justice_lady').describe('Character entity ID (e.g. "justice_lady", "cultist_weird").'),
+    },
+  },
+  {
+    name: 'studio_set_arkit_preview',
+    family: 'physics_neural',
+    execution: 'viewport-ws',
+    description: 'Apply live 52-ARKit facial blendshape weights or a named screenplay preset ("neutral" | "shot02_unfinished_smile" | "shot02_fear" | "shot09_38hz_scream") onto an actor.',
+    inputShape: {
+      actorId: z.string().min(1).default('justice_lady').describe('Target character entity ID.'),
+      preset: z.enum(['neutral', 'shot02_unfinished_smile', 'shot02_fear', 'shot09_38hz_scream']).optional().describe('Optional canonical ARKit facial preset.'),
+      weights: z.record(z.string(), z.number().min(0).max(1)).optional().describe('Optional explicit ARKit blendshape weight map.'),
     },
   },
 

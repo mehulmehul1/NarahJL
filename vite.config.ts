@@ -1,24 +1,40 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { execFile } from 'node:child_process';
 import fs from 'fs';
 import type { IncomingMessage, ServerResponse } from 'http';
+import os from 'node:os';
 import path from 'path';
+import { promisify } from 'node:util';
 import { defineConfig, type Plugin } from 'vite';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { SceneSchema } from './src/engine/schema/scene.schema';
 import { TimelineSchema } from './src/engine/schema/timeline.schema';
 
+const execFileAsync = promisify(execFile);
 const MAX_SAVE_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_BAKE_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_WS_PAYLOAD_BYTES = 16 * 1024 * 1024;
 const PROJECT_ID_RE = /^[a-z0-9-]+$/;
+const MATERIAL_KEY_RE = /^[a-zA-Z0-9_-]{2,48}$/;
+const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
+function decodePngDataUrl(dataUrl: unknown): Buffer | null {
+  if (typeof dataUrl !== 'string') return null;
+  const prefix = 'data:image/png;base64,';
+  if (!dataUrl.startsWith(prefix)) return null;
+  const buf = Buffer.from(dataUrl.slice(prefix.length), 'base64');
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(PNG_MAGIC)) return null;
+  return buf;
+}
+
+function readJsonBody(req: IncomingMessage, maxBytes = MAX_SAVE_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
     req.on('data', (chunk: Buffer) => {
       total += chunk.byteLength;
-      if (total > MAX_SAVE_BODY_BYTES) {
+      if (total > maxBytes) {
         reject(new Error('PAYLOAD_TOO_LARGE'));
         req.destroy();
         return;
@@ -217,6 +233,84 @@ function createStudioSaveMiddlewarePlugin(rootDir: string): Plugin {
           const msg = err instanceof Error ? err.message : String(err);
           const status = msg === 'PAYLOAD_TOO_LARGE' ? 413 : msg === 'INVALID_JSON' ? 400 : 500;
           sendJson(res, status, { ok: false, error: msg });
+        }
+      });
+
+      // ── 3. Dev-only Single-Material 256² NTC Bake endpoint (`/__studio/bake-pbr-ntc`) ──
+      server.middlewares.use(async (req, res, next) => {
+        if (req.method !== 'POST' || req.url !== '/__studio/bake-pbr-ntc') {
+          next();
+          return;
+        }
+        let tmpDir: string | null = null;
+        try {
+          const payload = (await readJsonBody(req, MAX_BAKE_BODY_BYTES)) as Record<string, unknown>;
+          const projectId = typeof payload?.projectId === 'string' ? payload.projectId : '';
+          const materialKey = typeof payload?.materialKey === 'string' ? payload.materialKey : '';
+          if (!PROJECT_ID_RE.test(projectId)) {
+            sendJson(res, 400, { ok: false, error: 'Invalid projectId (must be lowercase kebab-case).' });
+            return;
+          }
+          if (!MATERIAL_KEY_RE.test(materialKey)) {
+            sendJson(res, 400, { ok: false, error: 'Invalid materialKey (2–48 alphanumeric/_/- chars).' });
+            return;
+          }
+
+          const projectDir = path.resolve(projectsBase, projectId);
+          if (!projectDir.startsWith(projectsBase + path.sep) || !fs.existsSync(path.join(projectDir, 'project.json'))) {
+            sendJson(res, 404, { ok: false, error: `Project "${projectId}" not found under public/projects/.` });
+            return;
+          }
+
+          const albedoBuf = decodePngDataUrl(payload.albedoPng);
+          const normalBuf = decodePngDataUrl(payload.normalPng);
+          const heightBuf = decodePngDataUrl(payload.heightPng);
+          const roughBuf = payload.roughnessPng ? decodePngDataUrl(payload.roughnessPng) : null;
+          if (!albedoBuf || !normalBuf || !heightBuf) {
+            sendJson(res, 400, {
+              ok: false,
+              error: 'albedoPng, normalPng, and heightPng must be valid PNG data URLs.',
+            });
+            return;
+          }
+
+          tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'narah-ntc-'));
+          fs.writeFileSync(path.join(tmpDir, 'albedo.png'), albedoBuf);
+          fs.writeFileSync(path.join(tmpDir, 'normal.png'), normalBuf);
+          fs.writeFileSync(path.join(tmpDir, 'height.png'), heightBuf);
+          if (roughBuf) fs.writeFileSync(path.join(tmpDir, 'roughness.png'), roughBuf);
+
+          const scriptPath = path.resolve(rootDir, 'scripts/train_ntc_node.ts');
+          const { stdout } = await execFileAsync(
+            'npx',
+            [
+              'tsx',
+              scriptPath,
+              '--project',
+              projectDir,
+              '--single',
+              materialKey,
+              '--input-dir',
+              tmpDir,
+              '--steps',
+              '240',
+              '--hi-res',
+              '256',
+              '--lo-res',
+              '64',
+            ],
+            { cwd: rootDir, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 },
+          );
+          const parsed = JSON.parse(stdout.trim().split('\n').pop() ?? '{}') as Record<string, unknown>;
+          sendJson(res, 200, { ok: true, ...parsed });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const status = msg === 'PAYLOAD_TOO_LARGE' ? 413 : msg === 'INVALID_JSON' ? 400 : 500;
+          sendJson(res, status, { ok: false, error: msg });
+        } finally {
+          if (tmpDir) {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+          }
         }
       });
     },

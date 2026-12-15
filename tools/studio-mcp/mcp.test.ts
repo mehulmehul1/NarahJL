@@ -15,10 +15,10 @@ const EXPECTED_FAMILIES: readonly McpToolFamily[] = [
   'docs_discovery',
 ];
 
-test('STUDIO_MCP_TOOLS registers 38 unique Zod-validated tools spanning all 8 studio families', () => {
+test('STUDIO_MCP_TOOLS registers 45 unique Zod-validated tools spanning all 8 studio families', () => {
   assert.ok(
-    STUDIO_MCP_TOOLS.length >= 38,
-    `Expected >= 38 MCP tools, got ${STUDIO_MCP_TOOLS.length}`,
+    STUDIO_MCP_TOOLS.length >= 45,
+    `Expected >= 45 MCP tools, got ${STUDIO_MCP_TOOLS.length}`,
   );
 
   const seenNames = new Set<string>();
@@ -63,6 +63,38 @@ test('MCP tool Zod schemas accept valid arguments and reject malformed inputs', 
   const debugSchema = z.object(debugTool.inputShape);
   assert.equal(debugSchema.safeParse({ mode: 'colliders' }).success, true);
   assert.equal(debugSchema.safeParse({ mode: 'invalid_view' }).success, false);
+
+  const brickTool = STUDIO_MCP_TOOLS.find((t) => t.name === 'studio_upsert_motion_brick');
+  assert.ok(brickTool);
+  const brickSchema = z.object(brickTool.inputShape);
+  assert.equal(
+    brickSchema.safeParse({
+      id: 'jl_test_arm',
+      actorId: 'justice_lady',
+      track: 'rightArm',
+      source: 'point_eclipse',
+      startT: 120,
+      endT: 132,
+    }).success,
+    true,
+  );
+  assert.equal(
+    brickSchema.safeParse({
+      id: 'jl_bad',
+      actorId: 'justice_lady',
+      track: 'invalidLane',
+      source: 'point_eclipse',
+      startT: 0,
+      endT: 5,
+    }).success,
+    false,
+  );
+
+  const arkitTool = STUDIO_MCP_TOOLS.find((t) => t.name === 'studio_set_arkit_preview');
+  assert.ok(arkitTool);
+  const arkitSchema = z.object(arkitTool.inputShape);
+  assert.equal(arkitSchema.safeParse({ preset: 'shot02_unfinished_smile' }).success, true);
+  assert.equal(arkitSchema.safeParse({ preset: 'not_a_preset' }).success, false);
 });
 
 test('createNarahStudioMcpServer instantiates cleanly with all registered tools', () => {

@@ -3,7 +3,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { loadAllAssets, type AssetManifest } from './assets';
 import { createFilmUniforms, createCinemaPostPipeline } from './shaders';
 import { createFilmWorld, type FilmWorld } from './world';
-import { createFilmCharacters } from './characters';
+import { createFilmCharacters, type CharacterRigInspection } from './characters';
+import type { ArkitMorphTrack } from './neural/facialRig';
 import { SpatialFilmAudio } from './audio';
 import { FILM_DURATION, SHOTS, type FilmFrameState, type ShotDefinition } from './timeline';
 import {
@@ -28,12 +29,14 @@ import {
   World,
   SplatSystem,
   PhysicalSet,
+  MotionBricksSystem,
   hydrateWorldFromScene,
   loadProjectBundle,
   type CameraTrackRecord,
   type EntityRecord,
   type EventBus,
   type LoadedProjectBundle,
+  type MotionBrickRecord,
   type PhysicalSetStatus,
   type ProjectConfig,
   type RaycastHit,
@@ -66,6 +69,7 @@ export interface EditorStateSnapshot {
   prefabIds: string[];
   shots: ShotDefinition[];
   cameraTracks: CameraTrackRecord[];
+  motionBricks: MotionBrickRecord[];
   splats: SplatRuntimeStats[];
   surfaceLook: {
     microDetail: number;
@@ -209,6 +213,27 @@ export interface FilmController {
     patch: { title?: string; start?: number; end?: number; fov?: number; dofBlur?: number },
   ) => void;
   captureCameraToShot: (shotCode: string) => void;
+  getMotionBricks: () => MotionBrickRecord[];
+  upsertMotionBrick: (brick: MotionBrickRecord) => MotionBrickRecord[];
+  deleteMotionBrick: (brickId: string) => MotionBrickRecord[];
+  getCharacterRigInspection: (actorId: string) => CharacterRigInspection | null;
+  setCharacterSocketOffset: (
+    actorId: string,
+    socketName: string,
+    offset: [number, number, number],
+  ) => boolean;
+  setArkitPreviewWeights: (actorId: string, weights: Record<string, number> | null) => void;
+  setArkitFaceTrack: (actorId: string, track: ArkitMorphTrack | null) => void;
+  applyCustomPbrMaterial: (
+    entityId: string,
+    maps: {
+      materialKey: string;
+      albedoDataUrl: string;
+      normalDataUrl?: string;
+      roughnessDataUrl?: string;
+      repeat?: number;
+    },
+  ) => Promise<{ ok: boolean; meshesUpdated: number }>;
   getEditorState: () => EditorStateSnapshot;
   runLiveValidation: () => ValidationReport;
   saveProjectJson: () => Promise<{ ok: boolean; message: string; savedFiles: string[] }>;
@@ -577,6 +602,7 @@ export async function mountJusticeLadyFilm(
   const rc3d = createRadianceCascades3D(renderer, isSoftwareGl);
   const physicalSet = new PhysicalSet(scene);
   physicalSet.registerNarahChamberDefaults();
+  const motionBricks = new MotionBricksSystem(projectBundle?.timeline?.motionBricks ?? []);
 
   const world: FilmWorld = createFilmWorld(
     scene,
@@ -587,7 +613,15 @@ export async function mountJusticeLadyFilm(
     rc3d,
     isSoftwareGl,
   );
-  const characters = createFilmCharacters(scene, assets, uniforms, rc3d, isSoftwareGl, physicalSet);
+  const characters = createFilmCharacters(
+    scene,
+    assets,
+    uniforms,
+    rc3d,
+    isSoftwareGl,
+    physicalSet,
+    motionBricks,
+  );
   const nedoCloth = await createNedoClothSystem(
     scene,
     renderer,
@@ -1475,6 +1509,7 @@ export async function mountJusticeLadyFilm(
         prefabIds: projectBundle ? Object.keys(projectBundle.prefabs) : [],
         shots: projectBundle?.timeline?.shots.map((s) => ({ ...s })) ?? [...SHOTS],
         cameraTracks: projectBundle?.timeline?.cameraTracks.map((tr) => structuredClone(tr)) ?? [],
+        motionBricks: motionBricks.getBricks(),
         splats: splatSystem.getStats(),
         surfaceLook: {
           microDetail: Number(uniforms.uMicroDetailStrength.value),
@@ -1487,8 +1522,129 @@ export async function mountJusticeLadyFilm(
         physicalSet: physicalSet.getStatus(),
       };
     },
+    getMotionBricks: () => motionBricks.getBricks(),
+    upsertMotionBrick: (brick) => {
+      motionBricks.upsertBrick(brick);
+      if (projectBundle?.timeline) {
+        projectBundle.timeline.motionBricks = motionBricks.getBricks();
+      }
+      const frame = sequencer.evaluateFilmAt(state.time, camera, {
+        surveillance: state.surveillance,
+        stepInside: state.stepInside || cameraOverrideActive,
+        neuralMix: state.neuralMix,
+        debugMode: state.debugMode,
+      });
+      lastFrame = frame;
+      safeRender();
+      return motionBricks.getBricks();
+    },
+    deleteMotionBrick: (brickId) => {
+      motionBricks.deleteBrick(brickId);
+      if (projectBundle?.timeline) {
+        projectBundle.timeline.motionBricks = motionBricks.getBricks();
+      }
+      const frame = sequencer.evaluateFilmAt(state.time, camera, {
+        surveillance: state.surveillance,
+        stepInside: state.stepInside || cameraOverrideActive,
+        neuralMix: state.neuralMix,
+        debugMode: state.debugMode,
+      });
+      lastFrame = frame;
+      safeRender();
+      return motionBricks.getBricks();
+    },
+    getCharacterRigInspection: (actorId) => characters.getCharacterRigInspection(actorId),
+    setCharacterSocketOffset: (actorId, socketName, offset) => {
+      const ok = characters.setCharacterSocketOffset(actorId, socketName, offset);
+      if (ok) {
+        const frame = sequencer.evaluateFilmAt(state.time, camera, {
+          surveillance: state.surveillance,
+          stepInside: state.stepInside || cameraOverrideActive,
+          neuralMix: state.neuralMix,
+          debugMode: state.debugMode,
+        });
+        lastFrame = frame;
+        safeRender();
+      }
+      return ok;
+    },
+    setArkitPreviewWeights: (actorId, weights) => {
+      characters.setArkitPreviewWeights(actorId, weights);
+      const frame = sequencer.evaluateFilmAt(state.time, camera, {
+        surveillance: state.surveillance,
+        stepInside: state.stepInside || cameraOverrideActive,
+        neuralMix: state.neuralMix,
+        debugMode: state.debugMode,
+      });
+      lastFrame = frame;
+      safeRender();
+    },
+    setArkitFaceTrack: (actorId, track) => {
+      characters.setArkitFaceTrack(actorId, track);
+      const frame = sequencer.evaluateFilmAt(state.time, camera, {
+        surveillance: state.surveillance,
+        stepInside: state.stepInside || cameraOverrideActive,
+        neuralMix: state.neuralMix,
+        debugMode: state.debugMode,
+      });
+      lastFrame = frame;
+      safeRender();
+    },
+    applyCustomPbrMaterial: async (entityId, maps) => {
+      const targetObj = ecsWorld.getObject3D(entityId);
+      if (!targetObj) return { ok: false, meshesUpdated: 0 };
+
+      const loadDataTex = (dataUrl: string, srgb: boolean): Promise<THREE.Texture> =>
+        new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            const tex = new THREE.Texture(img);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            const rep = maps.repeat ?? 2;
+            tex.repeat.set(rep, rep);
+            tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+            tex.needsUpdate = true;
+            resolve(tex);
+          };
+          img.onerror = () => reject(new Error('Failed to decode generated PBR map'));
+          img.src = dataUrl;
+        });
+
+      const albedoTex = await loadDataTex(maps.albedoDataUrl, true);
+      const normalTex = maps.normalDataUrl ? await loadDataTex(maps.normalDataUrl, false) : null;
+      const roughTex = maps.roughnessDataUrl ? await loadDataTex(maps.roughnessDataUrl, false) : null;
+
+      const mat = new THREE.MeshStandardMaterial({
+        name: `ntc_studio_${maps.materialKey}`,
+        map: albedoTex,
+        normalMap: normalTex,
+        normalScale: new THREE.Vector2(1.15, 1.15),
+        roughnessMap: roughTex,
+        roughness: 0.92,
+        metalness: 0.04,
+      });
+
+      let meshesUpdated = 0;
+      targetObj.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          node.material = mat;
+          meshesUpdated++;
+        }
+      });
+
+      const ent = ecsWorld.getEntity(entityId);
+      if (ent?.components.material) {
+        ecsWorld.patchComponent(entityId, 'material', { ntcKey: maps.materialKey });
+      }
+      safeRender();
+      return { ok: meshesUpdated > 0, meshesUpdated };
+    },
     runLiveValidation: () => {
       const sceneToCheck = buildSavableSceneDoc();
+      if (projectBundle?.timeline) {
+        projectBundle.timeline.motionBricks = motionBricks.getBricks();
+      }
       return validateLiveBundle({
         projectDir: `public/projects/${state.projectId}`,
         project: projectBundle?.project ?? {},
@@ -1502,6 +1658,9 @@ export async function mountJusticeLadyFilm(
     saveProjectJson: async () => {
       if (!projectBundle) {
         return { ok: false, message: 'No declarative project bundle loaded.', savedFiles: [] };
+      }
+      if (projectBundle.timeline) {
+        projectBundle.timeline.motionBricks = motionBricks.getBricks();
       }
       const sceneDoc = buildSavableSceneDoc();
       if (!sceneDoc) {
@@ -1943,6 +2102,14 @@ function createNoopController(): FilmController {
     setSurfaceLookUniforms: () => {},
     updateTimelineShot: () => {},
     captureCameraToShot: () => {},
+    getMotionBricks: () => [],
+    upsertMotionBrick: () => [],
+    deleteMotionBrick: () => [],
+    getCharacterRigInspection: () => null,
+    setCharacterSocketOffset: () => false,
+    setArkitPreviewWeights: () => {},
+    setArkitFaceTrack: () => {},
+    applyCustomPbrMaterial: async () => ({ ok: false, meshesUpdated: 0 }),
     getEditorState: () => ({
       selectedEntityId: null,
       transformMode: 'translate',
@@ -1951,6 +2118,7 @@ function createNoopController(): FilmController {
       prefabIds: [],
       shots: [...SHOTS],
       cameraTracks: [],
+      motionBricks: [],
       splats: [],
       surfaceLook: { microDetail: 1, kaayiCoverage: 1, wearContrast: 1, giIntensity: 1, dofBlur: 0 },
       collidersDebug: false,

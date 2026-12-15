@@ -1,5 +1,7 @@
 import type { FilmController } from '../../filmApp';
 import type { AppMode } from '../../studio/studioRegistry';
+import type { MotionBrickRecord } from '../schema/timeline.schema';
+import { ARKIT_FACIAL_PRESETS } from '../../neural/facialRig';
 
 /**
  * ============================================================================
@@ -118,6 +120,35 @@ export function connectStudioBridge(controller: FilmController): StudioBridgeHan
         return { ok: true, code };
       }
 
+      case 'list_motion_bricks': {
+        const actorId = typeof params.actorId === 'string' ? params.actorId : undefined;
+        const all = controller.getMotionBricks();
+        return {
+          count: actorId ? all.filter((b) => b.actorId === actorId).length : all.length,
+          motionBricks: actorId ? all.filter((b) => b.actorId === actorId) : all,
+        };
+      }
+
+      case 'upsert_motion_brick': {
+        const brick: MotionBrickRecord = {
+          id: String(params.id ?? `brick_${Date.now()}`),
+          actorId: String(params.actorId ?? 'justice_lady'),
+          track: (params.track as MotionBrickRecord['track']) ?? 'rightArm',
+          source: String(params.source ?? 'point_eclipse'),
+          prompt: typeof params.prompt === 'string' ? params.prompt : undefined,
+          startT: Number(params.startT ?? 0),
+          endT: Number(params.endT ?? 5),
+          easeIn: Number(params.easeIn ?? 0.35),
+          easeOut: Number(params.easeOut ?? 0.35),
+          weight: Number(params.weight ?? 1.0),
+          loop: Boolean(params.loop ?? false),
+          speed: Number(params.speed ?? 1.0),
+          enabled: params.enabled !== false,
+        };
+        const updated = controller.upsertMotionBrick(brick);
+        return { ok: true, brick, totalBricks: updated.length };
+      }
+
       case 'set_camera': {
         const pos = params.position as [number, number, number];
         const target = params.target as [number, number, number];
@@ -196,6 +227,31 @@ export function connectStudioBridge(controller: FilmController): StudioBridgeHan
         const mode = String(params.mode ?? 'film') as AppMode;
         controller.setMode(mode);
         return { ok: true, mode };
+      }
+
+      case 'inspect_character_rig': {
+        const actorId = String(params.actorId ?? 'justice_lady');
+        const rig = controller.getCharacterRigInspection(actorId);
+        return { ok: Boolean(rig), actorId, rig };
+      }
+
+      case 'set_arkit_preview': {
+        const actorId = String(params.actorId ?? 'justice_lady');
+        const preset = typeof params.preset === 'string' ? params.preset : undefined;
+        const explicit =
+          params.weights && typeof params.weights === 'object'
+            ? (params.weights as Record<string, number>)
+            : undefined;
+        if (preset === 'neutral' && !explicit) {
+          controller.setArkitPreviewWeights(actorId, null);
+          return { ok: true, actorId, preset: 'neutral', weights: {} };
+        }
+        const merged: Record<string, number> = {
+          ...(preset ? ARKIT_FACIAL_PRESETS[preset] ?? {} : {}),
+          ...(explicit ?? {}),
+        };
+        controller.setArkitPreviewWeights(actorId, merged);
+        return { ok: true, actorId, preset: preset ?? null, activeWeights: Object.keys(merged).length };
       }
 
       case 'query_raycast': {

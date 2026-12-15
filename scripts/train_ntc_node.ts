@@ -27,6 +27,8 @@ function parseNtcCliArgs(): {
   trainRes: number;
   steps: number;
   batchSize: number;
+  singleKey: string | null;
+  inputDir: string | null;
 } {
   const args = process.argv.slice(2);
   let projectArg = 'public/projects/narah-justice-lady';
@@ -35,6 +37,8 @@ function parseNtcCliArgs(): {
   let trainResArg = 0;
   let steps = 540;
   let batchSize = 6144;
+  let singleKey: string | null = null;
+  let inputDir: string | null = null;
 
   const readIntArg = (flag: string, i: number): [number, number] => {
     if (args[i] === flag && args[i + 1]) {
@@ -48,6 +52,14 @@ function parseNtcCliArgs(): {
       projectArg = args[++i];
     } else if (args[i].startsWith('--project=')) {
       projectArg = args[i].slice('--project='.length);
+    } else if (args[i] === '--single' && args[i + 1]) {
+      singleKey = args[++i];
+    } else if (args[i].startsWith('--single=')) {
+      singleKey = args[i].slice('--single='.length);
+    } else if (args[i] === '--input-dir' && args[i + 1]) {
+      inputDir = args[++i];
+    } else if (args[i].startsWith('--input-dir=')) {
+      inputDir = args[i].slice('--input-dir='.length);
     } else if (args[i] === '--hi-res' || args[i].startsWith('--hi-res=')) {
       const [val, nextI] = readIntArg('--hi-res', i);
       if (Number.isFinite(val) && val >= 32) hiSize = val;
@@ -102,6 +114,8 @@ function parseNtcCliArgs(): {
     trainRes,
     steps,
     batchSize,
+    singleKey,
+    inputDir: inputDir ? (path.isAbsolute(inputDir) ? inputDir : path.resolve(ROOT_DIR, inputDir)) : null,
   };
 }
 
@@ -356,7 +370,7 @@ function sampleImageBilinear(
 }
 
 interface MaterialSpec {
-  key: 'wallConcrete' | 'walkwayFissure' | 'throneStone' | 'floorGrit' | 'charcoal';
+  key: string;
   wrapU: boolean;
   wrapV: boolean;
   albedo?: string;
@@ -445,18 +459,21 @@ function buildTargetTensor(spec: MaterialSpec): { target: Float32Array; origByte
       }
     }
   } else {
-    const pAlb = path.join(ASSETS_DIR, spec.albedo!);
-    const pNrm = path.join(ASSETS_DIR, spec.normal!);
-    const pHgt = path.join(ASSETS_DIR, spec.height!);
+    const resolveAsset = (p: string) => (path.isAbsolute(p) ? p : path.join(ASSETS_DIR, p));
+    const pAlb = resolveAsset(spec.albedo!);
+    const pNrm = resolveAsset(spec.normal!);
+    const pHgt = resolveAsset(spec.height!);
     origBytes += fs.statSync(pAlb).size + fs.statSync(pNrm).size + fs.statSync(pHgt).size;
     const imgAlb = decodePng(pAlb);
     const imgNrm = decodePng(pNrm);
     const imgHgt = decodePng(pHgt);
     let imgRgh: DecodedImage | null = null;
     if (spec.roughness) {
-      const pRgh = path.join(ASSETS_DIR, spec.roughness);
-      origBytes += fs.statSync(pRgh).size;
-      imgRgh = decodePng(pRgh);
+      const pRgh = resolveAsset(spec.roughness);
+      if (fs.existsSync(pRgh)) {
+        origBytes += fs.statSync(pRgh).size;
+        imgRgh = decodePng(pRgh);
+      }
     }
 
     for (let y = 0; y < TRAIN_RES; y++) {
@@ -921,6 +938,115 @@ function trainNtcMaterial(
 function main() {
   const t0 = Date.now();
   fs.mkdirSync(OUT_DIR, { recursive: true });
+  const outJsonPath = path.join(OUT_DIR, 'ntc_weights.json');
+
+  // Optional single-material incremental distillation (`--single <key> --input-dir <dir>`)
+  if (NTC_CONFIG.singleKey) {
+    const cleanKey = NTC_CONFIG.singleKey.trim();
+    if (!/^[a-zA-Z0-9_-]{2,48}$/.test(cleanKey)) {
+      throw new Error(`Invalid --single material key "${cleanKey}".`);
+    }
+    const inDir = NTC_CONFIG.inputDir;
+    if (!inDir || !fs.existsSync(inDir)) {
+      throw new Error(`--single requires an existing --input-dir containing albedo.png, normal.png, height.png.`);
+    }
+    const spec: MaterialSpec = {
+      key: cleanKey,
+      wrapU: true,
+      wrapV: true,
+      albedo: path.join(inDir, 'albedo.png'),
+      normal: path.join(inDir, 'normal.png'),
+      height: path.join(inDir, 'height.png'),
+      roughness: fs.existsSync(path.join(inDir, 'roughness.png')) ? path.join(inDir, 'roughness.png') : undefined,
+    };
+
+    const { target, origBytes } = buildTargetTensor(spec);
+    const trained = trainNtcMaterial(spec, target, 4242);
+    const hiFile = `neural/${cleanKey}_hi.png`;
+    const loFile = `neural/${cleanKey}_lo.png`;
+    const hiBuf = encodePngRgba(HI_SIZE, HI_SIZE, trained.hiRgba);
+    const loBuf = encodePngRgba(LO_SIZE, LO_SIZE, trained.loRgba);
+    fs.writeFileSync(path.join(ASSETS_DIR, hiFile), hiBuf);
+    fs.writeFileSync(path.join(ASSETS_DIR, loFile), loBuf);
+
+    const compressedBytes = hiBuf.length + loBuf.length + 144 * 4;
+    const ratio = origBytes / Math.max(compressedBytes, 1);
+
+    const existingManifest = fs.existsSync(outJsonPath)
+      ? (JSON.parse(fs.readFileSync(outJsonPath, 'utf8')) as {
+          schemaVersion?: number;
+          architecture?: string;
+          channels?: string[];
+          materials?: Record<string, { psnrDb?: number; origBytes?: number; compressedBytes?: number }>;
+        })
+      : {};
+    const mergedMaterials: Record<string, { psnrDb?: number; origBytes?: number; compressedBytes?: number; [k: string]: unknown }> = {
+      ...(existingManifest.materials ?? {}),
+      [cleanKey]: {
+        W1: trained.W1,
+        b1: trained.b1,
+        W2: trained.W2,
+        b2: trained.b2,
+        hiFile,
+        loFile,
+        hiSize: HI_SIZE,
+        loSize: LO_SIZE,
+        wrapU: true,
+        wrapV: true,
+        psnrDb: Math.round(trained.psnrDb * 100) / 100,
+        origBytes,
+        compressedBytes,
+        compressionRatio: Math.round(ratio * 100) / 100,
+      },
+    };
+
+    const entries = Object.values(mergedMaterials);
+    const totalOrigBytes = entries.reduce((acc, m) => acc + (m.origBytes ?? 0), 0);
+    const totalCompressedBytes = entries.reduce((acc, m) => acc + (m.compressedBytes ?? 0), 0);
+    const meanPsnrDb =
+      Math.round((entries.reduce((acc, m) => acc + (m.psnrDb ?? 0), 0) / Math.max(entries.length, 1)) * 100) / 100;
+    const totalCompressionRatio =
+      Math.round((totalOrigBytes / Math.max(totalCompressedBytes, 1)) * 100) / 100;
+
+    const mergedManifest = {
+      schemaVersion: existingManifest.schemaVersion ?? 1,
+      architecture:
+        existingManifest.architecture ?? `2-level-latent-${HI_SIZE}x${LO_SIZE}-mlp-8x8x8-tanh-sigmoid`,
+      channels: existingManifest.channels ?? [
+        'albedoR',
+        'albedoG',
+        'albedoB',
+        'normalX',
+        'normalY',
+        'height',
+        'roughness',
+        'cavityAO',
+      ],
+      meanPsnrDb,
+      totalOrigBytes,
+      totalCompressedBytes,
+      totalCompressionRatio,
+      materials: mergedMaterials,
+    };
+
+    const tmpOut = `${outJsonPath}.tmp`;
+    fs.writeFileSync(tmpOut, JSON.stringify(mergedManifest, null, 2));
+    fs.renameSync(tmpOut, outJsonPath);
+
+    console.log(
+      JSON.stringify({
+        ok: true,
+        materialKey: cleanKey,
+        hiFile,
+        loFile,
+        psnrDb: Math.round(trained.psnrDb * 100) / 100,
+        compressedKb: Number((compressedBytes / 1024).toFixed(1)),
+        compressionRatio: Math.round(ratio * 100) / 100,
+        elapsedSec: Number(((Date.now() - t0) / 1000).toFixed(2)),
+      }),
+    );
+    return;
+  }
 
   const materials: Record<string, unknown> = {};
   let totalOrigBytes = 0;
@@ -1000,7 +1126,6 @@ function main() {
     materials,
   };
 
-  const outJsonPath = path.join(OUT_DIR, 'ntc_weights.json');
   fs.writeFileSync(outJsonPath, JSON.stringify(manifest, null, 2));
 
   const totalSec = ((Date.now() - t0) / 1000).toFixed(2);

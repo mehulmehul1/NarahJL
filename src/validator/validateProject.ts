@@ -751,6 +751,30 @@ export function validateLiveBundle(input: {
         });
       });
 
+      // Composable MotionBricks track checks
+      (timeline.motionBricks ?? []).forEach((brick, idx) => {
+        if (scene && !entityMap.has(brick.actorId)) {
+          diagnostics.push(
+            createDiagnostic(
+              'E_CINEMA_13',
+              timelineFile,
+              `MotionBrick "${brick.id}" references unknown actorId "${brick.actorId}".`,
+              { entityId: brick.actorId, jsonPointer: `/motionBricks/${idx}/actorId` },
+            ),
+          );
+        }
+        if (brick.endT <= brick.startT || brick.startT < 0 || brick.endT > timeline!.duration + 1e-6) {
+          diagnostics.push(
+            createDiagnostic(
+              'E_RIG_12',
+              timelineFile,
+              `MotionBrick "${brick.id}" interval [${brick.startT}, ${brick.endT}] is invalid for duration ${timeline!.duration}s.`,
+              { entityId: brick.actorId, jsonPointer: `/motionBricks/${idx}` },
+            ),
+          );
+        }
+      });
+
       // World curves monotonicity
       timeline.worldCurves.forEach((curve, i) => {
         for (let p = 1; p < curve.points.length; p++) {

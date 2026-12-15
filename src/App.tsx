@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -17,7 +17,8 @@ import { mountJusticeLadyFilm, type FilmController, type FilmHudSnapshot } from 
 import { FILM_DURATION, SHOTS, formatTimecode } from './timeline';
 import { parseProjectIdFromSearch } from '@engine/ecs';
 import StudioDock from './components/StudioDock';
-import { EditorOverlay } from './editor';
+
+const EditorOverlay = lazy(() => import('./editor/EditorOverlay'));
 import {
   STUDIO_LIGHT_LABELS,
   createInitialStudioHudState,
@@ -690,16 +691,20 @@ export default function App() {
           )}
         </div>
       )}
-      {/* Live In-Engine [F1] Studio Viewport Editor (completely hidden in normal Cinema mode) */}
-      <EditorOverlay
-        open={editorOpen && hud.loaded}
-        hud={hud}
-        ctrl={ctrl}
-        onClose={() => {
-          setEditorOpen(false);
-          ctrl?.setEditorOpen(false);
-        }}
-      />
+      {/* Live In-Engine [F1] Studio Viewport Editor (strictly lazy-loaded — ZERO bytes in Cinema playback) */}
+      {editorOpen && hud.loaded && (
+        <Suspense fallback={null}>
+          <EditorOverlay
+            open={true}
+            hud={hud}
+            ctrl={ctrl}
+            onClose={() => {
+              setEditorOpen(false);
+              ctrl?.setEditorOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

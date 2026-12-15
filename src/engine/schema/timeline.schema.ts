@@ -75,10 +75,40 @@ export const ActorBeatSchema = z
   })
   .describe('Single timed acting beat for a character entity.');
 
+export const MotionBrickTrackSchema = z
+  .enum(['full', 'lowerBody', 'torsoHead', 'leftArm', 'rightArm'])
+  .describe('Body-part bone mask track for composable MotionBricks layering.');
+
+export const MotionBrickSchema = z
+  .object({
+    id: z.string().min(1).describe('Unique MotionBrick identifier.'),
+    actorId: z.string().min(1).describe('Target character entity id (e.g. "justice_lady", "cultist_crawler").'),
+    track: MotionBrickTrackSchema,
+    startT: z.number().min(0).describe('Brick start timestamp in seconds.'),
+    endT: z.number().positive().describe('Brick end timestamp in seconds.'),
+    source: z
+      .string()
+      .min(1)
+      .describe(
+        'Animation clip key, .fbx/.bvh/.glb path, or procedural pose preset (point_eclipse, hold_taraazoo, two_finger_pinch, hammer_gesture, awe_freeze, coupled_breath_jhatka).',
+      ),
+    weight: z.number().min(0).max(1).default(1).describe('Layer blend weight in [0..1].'),
+    easeIn: z.number().min(0).max(10).default(0.35).describe('Smootherstep fade-in duration in seconds.'),
+    easeOut: z.number().min(0).max(10).default(0.35).describe('Smootherstep fade-out duration in seconds.'),
+    loop: z.boolean().optional().describe('Loop source clip continuously while active.'),
+    rootMotionLock: z.boolean().optional().describe('Lock XZ root displacement when layering over staged blocking.'),
+    priority: z.number().int().min(0).max(100).optional().describe('Higher priority bricks evaluate later in the stack.'),
+    enabled: z.boolean().optional().describe('Optional live mute toggle in [F1] MotionBricks Editor (default true).'),
+    prompt: z.string().optional().describe('Original NVlabs/motionbricks text prompt metadata for regeneration.'),
+  })
+  .refine((b) => b.endT > b.startT, { message: 'MotionBrick endT must exceed startT.' })
+  .describe('Composable multi-body-part MotionBrick interval.');
+
 export const ActorTrackSchema = z
   .object({
     entityId: z.string().min(1).describe('Target character entity id from *.scene.json.'),
     beats: z.array(ActorBeatSchema).min(1).describe('Ordered acting beats across the film.'),
+    motionBricks: z.array(MotionBrickSchema).optional().describe('Optional inline per-actor composable MotionBricks.'),
   })
   .describe('Per-actor declarative screenplay staging track.');
 
@@ -123,6 +153,7 @@ export const TimelineSchema = z
     captions: z.array(CaptionSchema).default([]).describe('Timed titles, whispers, subtitles, and finale cards.'),
     cameraTracks: z.array(CameraTrackSchema).default([]).describe('Declarative camera keyframe tracks.'),
     actorTracks: z.array(ActorTrackSchema).default([]).describe('Declarative character acting & blocking tracks.'),
+    motionBricks: z.array(MotionBrickSchema).default([]).describe('Composable multi-body-part MotionBricks timeline tracks.'),
     worldCurves: z.array(WorldCurveSchema).default([]).describe('Declarative world lighting, eclipse, fluid, and grade curves.'),
   })
   .describe('Declarative Narah Studio Engine cinema timeline (*.timeline.json).');
@@ -132,6 +163,8 @@ export type StrikeEventRecord = z.infer<typeof StrikeEventSchema>;
 export type CaptionRecord = z.infer<typeof CaptionSchema>;
 export type CameraTrackRecord = z.infer<typeof CameraTrackSchema>;
 export type ActorTrackRecord = z.infer<typeof ActorTrackSchema>;
+export type MotionBrickTrack = z.infer<typeof MotionBrickTrackSchema>;
+export type MotionBrickRecord = z.infer<typeof MotionBrickSchema>;
 export type WorldCurveRecord = z.infer<typeof WorldCurveSchema>;
 export type TimelineDocument = z.infer<typeof TimelineSchema>;
 

@@ -38,6 +38,13 @@ import {
 } from './retarget';
 import type { CultistState, JusticeLadyState, WorldTimelineState } from './timeline';
 import { resolveTaraazooAntiClip, type PhysicalSet } from './engine/physics/PhysicalSet';
+import type { MotionBricksSystem } from './engine/animation/MotionBricksSystem';
+import { createPhysSkinPlayer, type PhysSkinTrack } from './engine/animation/PhysSkinSecondary';
+import {
+  applyArkitMorphFrame,
+  applyArkitWeightsToRoot,
+  type ArkitMorphTrack,
+} from './neural/facialRig';
 
 type AnyAnimKey = FilmAnimKey | CustomMocapKey;
 
@@ -45,6 +52,30 @@ interface BoneRestPose {
   bone: THREE.Object3D;
   pos: THREE.Vector3;
   quat: THREE.Quaternion;
+}
+
+export interface CharacterSocketEntry {
+  name: string;
+  boneName: string;
+  object: THREE.Object3D;
+  basePosition: [number, number, number];
+  offset: [number, number, number];
+}
+
+export interface CharacterRigInspection {
+  actorId: string;
+  boneCount: number;
+  boneNames: string[];
+  clipNames: string[];
+  capsuleCount: number;
+  physSkinLoaded: boolean;
+  availableMorphs: string[];
+  sockets: Array<{
+    name: string;
+    boneName: string;
+    basePosition: [number, number, number];
+    offset: [number, number, number];
+  }>;
 }
 
 interface RiggedActor {
@@ -55,6 +86,7 @@ interface RiggedActor {
   bones: Record<string, THREE.Object3D>;
   restPoses: BoneRestPose[];
   soleOffset: number;
+  sockets: CharacterSocketEntry[];
 }
 
 export interface FilmCharacters {
@@ -69,6 +101,18 @@ export interface FilmCharacters {
   getJusticeLadyCrownWorldPos: (out: THREE.Vector3) => THREE.Vector3;
   getJusticeLadyHeadWorldPos: (out: THREE.Vector3) => THREE.Vector3;
   getHyperventilation: () => number;
+  getCharacterRigInspection: (actorId: string) => CharacterRigInspection | null;
+  setCharacterSocketOffset: (
+    actorId: string,
+    socketName: string,
+    offset: [number, number, number],
+  ) => boolean;
+  setArkitPreviewWeights: (
+    actorId: string,
+    weights: Record<string, number>,
+  ) => { appliedTargets: number; availableMorphs: string[] };
+  setArkitFaceTrack: (actorId: string, track: ArkitMorphTrack | null) => void;
+  setPhysSkinTrack: (actorId: string, track: PhysSkinTrack | null) => void;
   fillNedoClothInput: (
     out: NedoClothStepInput,
     jlState: JusticeLadyState,
@@ -628,6 +672,7 @@ export function createFilmCharacters(
   rc3d: RadianceCascades3D,
   isSoftwareGl: boolean,
   physicalSet?: PhysicalSet,
+  motionBricks?: MotionBricksSystem,
 ): FilmCharacters {
   const nailGeo = createForgedNailGeometry('straight');
   const nailGeoBent = createForgedNailGeometry('bent');
@@ -734,6 +779,7 @@ export function createFilmCharacters(
     bones: jlRig.bones,
     restPoses: jlRig.restPoses,
     soleOffset: 0.052,
+    sockets: [],
   };
 
   // Mount 3-archetype hand-forged 88-nail crown, scalp collars, circular nathni & wet cheek tears on ANNY Head bone
@@ -747,6 +793,13 @@ export function createFilmCharacters(
       [nailGeo, nailGeoBent, nailGeoTwisted],
     );
     crownAnchor = headProps.crownAnchor;
+    justiceLady.sockets.push({
+      name: 'Head_Crown',
+      boneName: 'Head',
+      object: crownAnchor,
+      basePosition: [crownAnchor.position.x, crownAnchor.position.y, crownAnchor.position.z],
+      offset: [0, 0, 0],
+    });
   }
 
   // Mount nailed iron Kadas on forearms
@@ -757,6 +810,13 @@ export function createFilmCharacters(
   if (jlRig.bones['LeftHand']) {
     taraazoo.root.position.set(0, 0.06, 0.01);
     jlRig.bones['LeftHand'].add(taraazoo.root);
+    justiceLady.sockets.push({
+      name: 'LeftHand_Taraazoo',
+      boneName: 'LeftHand',
+      object: taraazoo.root,
+      basePosition: [0, 0.06, 0.01],
+      offset: [0, 0, 0],
+    });
   } else {
     jlRoot.add(taraazoo.root);
   }
@@ -817,6 +877,7 @@ export function createFilmCharacters(
       bones,
       restPoses,
       soleOffset: 0.055 * scaleMultiplier,
+      sockets: [],
     };
   };
 
@@ -894,6 +955,13 @@ export function createFilmCharacters(
         stick.rotation.set(Math.PI * 0.45, 0, 0);
         stick.position.set(0.01, 0.05, -0.02);
         rHand.add(stick);
+        actor.sockets.push({
+          name: 'RightHand_BrokenStick',
+          boneName: 'RightHand',
+          object: stick,
+          basePosition: [0.01, 0.05, -0.02],
+          offset: [0, 0, 0],
+        });
       } else if (assets.props.hammer) {
         // RIGID ANATOMICAL PALM GRIP (mounted ONCE, never rotated per-frame!):
         // cult_hammer_4x3.glb is 1.20m tall & 0.83m wide at scale=1 -> (0.22, 0.34, 0.22) = ~41cm handle & ~18cm head.
@@ -904,6 +972,13 @@ export function createFilmCharacters(
         h.rotation.set(Math.PI * 0.46, Math.PI * 0.5, 0);
         h.position.set(0.01, 0.055, 0.025);
         rHand.add(h);
+        actor.sockets.push({
+          name: 'RightHand_Hammer',
+          boneName: 'RightHand',
+          object: h,
+          basePosition: [0.01, 0.055, 0.025],
+          offset: [0, 0, 0],
+        });
       } else {
         const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.40, 8), forgedIronMat);
         shaft.position.y = 0.20;
@@ -914,6 +989,13 @@ export function createFilmCharacters(
         grp.rotation.set(Math.PI * 0.46, Math.PI * 0.5, 0);
         grp.position.set(0.01, 0.055, 0.025);
         rHand.add(grp);
+        actor.sockets.push({
+          name: 'RightHand_Hammer',
+          boneName: 'RightHand',
+          object: grp,
+          basePosition: [0.01, 0.055, 0.025],
+          offset: [0, 0, 0],
+        });
       }
     }
   };
@@ -1198,15 +1280,20 @@ export function createFilmCharacters(
       }
 
       // Shot 08 (Beat 4): Pointing right arm cleanly toward the towering 21.6m Planetary Eclipse
-      if (jlRightArm && jlBeat4.rightArmPoint > 0.01) {
-        _deltaQ.setFromAxisAngle(_axisX, -jlBeat4.rightArmPoint * 1.22);
-        jlRightArm.quaternion.multiply(_deltaQ);
-        _deltaQ.setFromAxisAngle(_axisY, jlBeat4.rightArmPoint * 0.18);
-        jlRightArm.quaternion.multiply(_deltaQ);
-      }
-      if (jlRightForeArm && jlBeat4.rightArmPoint > 0.01) {
-        _deltaQ.setFromAxisAngle(_axisX, -jlBeat4.rightArmPoint * 0.16);
-        jlRightForeArm.quaternion.multiply(_deltaQ);
+      // When composable MotionBricks are loaded, let `jl_right_point_eclipse` brick own the right-arm track!
+      const hasRightArmBrick =
+        Boolean(motionBricks?.getBricksForActor('justice_lady').some((b) => b.track === 'rightArm'));
+      if (!hasRightArmBrick) {
+        if (jlRightArm && jlBeat4.rightArmPoint > 0.01) {
+          _deltaQ.setFromAxisAngle(_axisX, -jlBeat4.rightArmPoint * 1.22);
+          jlRightArm.quaternion.multiply(_deltaQ);
+          _deltaQ.setFromAxisAngle(_axisY, jlBeat4.rightArmPoint * 0.18);
+          jlRightArm.quaternion.multiply(_deltaQ);
+        }
+        if (jlRightForeArm && jlBeat4.rightArmPoint > 0.01) {
+          _deltaQ.setFromAxisAngle(_axisX, -jlBeat4.rightArmPoint * 0.16);
+          jlRightForeArm.quaternion.multiply(_deltaQ);
+        }
       }
 
       // Perpetual heavy iron Taraazoo weight drag on LeftShoulder
@@ -1214,6 +1301,29 @@ export function createFilmCharacters(
         _deltaQ.setFromAxisAngle(_axisZ, _spineState.leftShoulderDrop);
         jlLeftShoulder.quaternion.multiply(_deltaQ);
       }
+
+      // Layer composable MotionBricks tracks (`torsoHead`, `leftArm`, `rightArm`, + custom `.bvh` bricks)
+      if (motionBricks) {
+        motionBricks.evaluateActor('justice_lady', t, justiceLady.bones, justiceLady.clips, {
+          onlyOverlayTracks: true,
+          useInertializer: true,
+        });
+      }
+    }
+
+    // Optional offline-baked PhysSkin secondary soft-tissue inertia (0-cost no-op when absent)
+    jlPhysSkin.applyAtTime(justiceLady.model, t, 1.0 + _spineState.hyperventilation * 0.45);
+    // Optional ARKit-52 face track or live CharBaby facial preview
+    if (arkitTracks.has('justice_lady')) {
+      const faceTrack = arkitTracks.get('justice_lady')!;
+      justiceLady.model.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.isMesh && m.morphTargetDictionary) {
+          applyArkitMorphFrame(m, faceTrack, t);
+        }
+      });
+    } else if (arkitPreviewWeights.has('justice_lady')) {
+      applyArkitWeightsToRoot(justiceLady.model, arkitPreviewWeights.get('justice_lady')!);
     }
 
     // Update world matrices after spine jhatka so Taraazoo, Train, Patti & Sparks align 100%!
@@ -1389,6 +1499,14 @@ export function createFilmCharacters(
       if (cHead && st.frozenInAwe) {
         _deltaQ.setFromAxisAngle(_axisX, -0.14);
         cHead.quaternion.multiply(_deltaQ);
+      }
+
+      // Layer composable MotionBricks tracks (`torsoHead`, `leftArm`, `rightArm`, custom `.bvh`) onto cultists
+      if (motionBricks) {
+        motionBricks.evaluateActor(`cultist_${id}`, t, actor.bones, actor.clips, {
+          onlyOverlayTracks: true,
+          useInertializer: true,
+        });
       }
     });
 
@@ -1805,6 +1923,94 @@ export function createFilmCharacters(
     }
   };
 
+  // PhysSkin & ARKit-52 registries for CharBaby Character Studio & MCP
+  const jlPhysSkin = createPhysSkinPlayer('justice_lady');
+  const physSkinByActor = new Map<string, ReturnType<typeof createPhysSkinPlayer>>([
+    ['justice_lady', jlPhysSkin],
+  ]);
+  const arkitPreviewWeights = new Map<string, Record<string, number>>();
+  const arkitTracks = new Map<string, ArkitMorphTrack>();
+
+  const resolveActorById = (actorId: string): RiggedActor | null => {
+    if (actorId === 'justice_lady' || actorId === 'justiceLady') return justiceLady;
+    const stripped = actorId.replace(/^cultist_/, '') as CultistState['id'];
+    if (stripped in cultists) return cultists[stripped];
+    return null;
+  };
+
+  const getCharacterRigInspection: FilmCharacters['getCharacterRigInspection'] = (actorId) => {
+    const actor = resolveActorById(actorId);
+    if (!actor) return null;
+    const canonId = actorId === 'justiceLady' ? 'justice_lady' : actorId.startsWith('cultist_') || actorId === 'justice_lady' ? actorId : `cultist_${actorId}`;
+    const boneNames = Object.keys(actor.bones).filter((k) => !k.startsWith('m_'));
+    const clipNames = Object.keys(actor.clips);
+    const hull = physicalSet?.world.getCharacterHull(canonId);
+    const morphSet = new Set<string>();
+    actor.model.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.isMesh && m.morphTargetDictionary) {
+        for (const k of Object.keys(m.morphTargetDictionary)) morphSet.add(k);
+      }
+    });
+    return {
+      actorId: canonId,
+      boneCount: boneNames.length,
+      boneNames,
+      clipNames,
+      capsuleCount: hull?.capsules.length ?? 0,
+      physSkinLoaded: physSkinByActor.get(canonId)?.loaded ?? false,
+      availableMorphs: Array.from(morphSet),
+      sockets: actor.sockets.map((s) => ({
+        name: s.name,
+        boneName: s.boneName,
+        basePosition: [...s.basePosition] as [number, number, number],
+        offset: [...s.offset] as [number, number, number],
+      })),
+    };
+  };
+
+  const setCharacterSocketOffset: FilmCharacters['setCharacterSocketOffset'] = (
+    actorId,
+    socketName,
+    offset,
+  ) => {
+    const actor = resolveActorById(actorId);
+    if (!actor) return false;
+    const sock = actor.sockets.find((s) => s.name === socketName || s.boneName === socketName);
+    if (!sock) return false;
+    sock.offset = [offset[0], offset[1], offset[2]];
+    sock.object.position.set(
+      sock.basePosition[0] + offset[0],
+      sock.basePosition[1] + offset[1],
+      sock.basePosition[2] + offset[2],
+    );
+    return true;
+  };
+
+  const setArkitPreviewWeights: FilmCharacters['setArkitPreviewWeights'] = (actorId, weights) => {
+    const actor = resolveActorById(actorId);
+    const canonId = actorId === 'justiceLady' ? 'justice_lady' : actorId;
+    arkitPreviewWeights.set(canonId, { ...weights });
+    return applyArkitWeightsToRoot(actor?.model, weights);
+  };
+
+  const setArkitFaceTrack: FilmCharacters['setArkitFaceTrack'] = (actorId, track) => {
+    const canonId = actorId === 'justiceLady' ? 'justice_lady' : actorId;
+    if (track) arkitTracks.set(canonId, track);
+    else arkitTracks.delete(canonId);
+  };
+
+  const setPhysSkinTrack: FilmCharacters['setPhysSkinTrack'] = (actorId, track) => {
+    const canonId = actorId === 'justiceLady' ? 'justice_lady' : actorId;
+    let player = physSkinByActor.get(canonId);
+    if (!player) {
+      player = createPhysSkinPlayer(canonId, track);
+      physSkinByActor.set(canonId, player);
+    } else {
+      player.setTrack(track);
+    }
+  };
+
   return {
     justiceLady,
     cultists,
@@ -1817,6 +2023,11 @@ export function createFilmCharacters(
     getJusticeLadyCrownWorldPos,
     getJusticeLadyHeadWorldPos,
     getHyperventilation,
+    getCharacterRigInspection,
+    setCharacterSocketOffset,
+    setArkitPreviewWeights,
+    setArkitFaceTrack,
+    setPhysSkinTrack,
     fillNedoClothInput,
     getFloorContactImpulses,
     getActiveActorOccluders,

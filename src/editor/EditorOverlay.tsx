@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -19,6 +19,11 @@ import {
   Sparkles,
   ArrowDownToLine,
   Box,
+  User,
+  Palette,
+  Activity,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import type {
   EditorStateSnapshot,
@@ -28,7 +33,23 @@ import type {
 } from '../filmApp';
 import type { AppMode } from '../studio/studioRegistry';
 import type { ValidationReport } from '../validator/rules';
+import type { MotionBrickRecord, MotionBrickTrack } from '../engine/schema/timeline.schema';
+import { BUILTIN_MOTION_PRESETS } from '../engine/animation/MotionBricksSystem';
 import { formatTimecode } from '../timeline';
+import CharacterStudioPanel from './CharacterStudioPanel';
+
+const AssetStudioPanel = lazy(() => import('./AssetStudioPanel'));
+
+type RightPanelTab = 'inspector' | 'characters' | 'assets';
+type BottomDockTab = 'shots' | 'motionbricks';
+
+const TRACK_META: readonly { id: MotionBrickTrack; label: string; colorClass: string }[] = [
+  { id: 'full', label: 'Full Body', colorClass: 'border-slate-400/50 bg-slate-800/70 text-slate-100' },
+  { id: 'lowerBody', label: 'Lower Body', colorClass: 'border-cyan-400/55 bg-cyan-950/75 text-cyan-100' },
+  { id: 'torsoHead', label: 'Torso / Head', colorClass: 'border-amber-400/55 bg-amber-950/75 text-amber-100' },
+  { id: 'leftArm', label: 'Left Arm', colorClass: 'border-emerald-400/55 bg-emerald-950/75 text-emerald-100' },
+  { id: 'rightArm', label: 'Right Arm', colorClass: 'border-rose-400/55 bg-rose-950/75 text-rose-100' },
+];
 
 interface EditorOverlayProps {
   open: boolean;
@@ -58,6 +79,10 @@ export default function EditorOverlay({ open, hud, ctrl, onClose }: EditorOverla
   const [saveStatus, setSaveStatus] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [selectedShotCode, setSelectedShotCode] = useState<string>(hud.shotCode || '01');
+  const [rightTab, setRightTab] = useState<RightPanelTab>('inspector');
+  const [bottomTab, setBottomTab] = useState<BottomDockTab>('shots');
+  const [brickActorFilter, setBrickActorFilter] = useState<string>('justice_lady');
+  const [selectedBrickId, setSelectedBrickId] = useState<string | null>(null);
 
   const refreshEditorState = () => {
     if (!ctrl) return;
@@ -406,17 +431,78 @@ export default function EditorOverlay({ open, hud, ctrl, onClose }: EditorOverla
           )}
         </div>
 
-        {/* RIGHT PANEL: Live Component, Material, Lighting & Splat3D Inspector */}
-        <aside className="pointer-events-auto w-[312px] bg-[#09090b]/90 border-l border-white/12 flex flex-col min-h-0 overflow-y-auto">
-          <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[11px] font-screenplay tracking-wider text-neutral-200 uppercase">
-              <Sliders className="w-3.5 h-3.5 text-neutral-400" />
+        {/* RIGHT PANEL: Live Inspector | Characters (CharBaby) | Lazy Asset Studio */}
+        <aside className="pointer-events-auto w-[324px] bg-[#09090b]/94 border-l border-white/12 flex flex-col min-h-0 overflow-y-auto">
+          <div className="grid grid-cols-3 border-b border-white/12 bg-black/60 shrink-0">
+            <button
+              type="button"
+              data-testid="editor-tab-inspector"
+              onClick={() => setRightTab('inspector')}
+              className={`flex items-center justify-center gap-1 py-2 text-[11px] font-screenplay border-b-2 transition-colors whitespace-nowrap ${
+                rightTab === 'inspector'
+                  ? 'border-white text-white bg-white/10'
+                  : 'border-transparent text-neutral-400 hover:text-neutral-200'
+              }`}
+            >
+              <Sliders className="w-3 h-3" />
               <span>Inspector</span>
-            </div>
-            <span className="text-[11px] font-screenplay text-neutral-500">
-              {hud.rendererBackend}
-            </span>
+            </button>
+            <button
+              type="button"
+              data-testid="editor-tab-characters"
+              onClick={() => setRightTab('characters')}
+              className={`flex items-center justify-center gap-1 py-2 text-[11px] font-screenplay border-b-2 transition-colors whitespace-nowrap ${
+                rightTab === 'characters'
+                  ? 'border-white text-white bg-white/10'
+                  : 'border-transparent text-neutral-400 hover:text-neutral-200'
+              }`}
+            >
+              <User className="w-3 h-3" />
+              <span>Characters</span>
+            </button>
+            <button
+              type="button"
+              data-testid="editor-tab-assets"
+              onClick={() => setRightTab('assets')}
+              className={`flex items-center justify-center gap-1 py-2 text-[11px] font-screenplay border-b-2 transition-colors whitespace-nowrap ${
+                rightTab === 'assets'
+                  ? 'border-white text-white bg-white/10'
+                  : 'border-transparent text-neutral-400 hover:text-neutral-200'
+              }`}
+            >
+              <Palette className="w-3 h-3" />
+              <span>Asset Studio</span>
+            </button>
           </div>
+
+          {rightTab === 'characters' && (
+            <CharacterStudioPanel
+              ctrl={ctrl}
+              collidersDebug={snapshot?.collidersDebug ?? false}
+              onRefreshEditor={refreshEditorState}
+              onStatus={setSaveStatus}
+            />
+          )}
+
+          {rightTab === 'assets' && (
+            <Suspense
+              fallback={
+                <div className="p-3 text-xs font-screenplay text-neutral-500">
+                  Loading lazy Asset Studio...
+                </div>
+              }
+            >
+              <AssetStudioPanel
+                projectId={hud.projectId}
+                selectedEntityId={snapshot?.selectedEntityId ?? null}
+                ctrl={ctrl}
+                onStatus={setSaveStatus}
+              />
+            </Suspense>
+          )}
+
+          {rightTab === 'inspector' && (
+            <>
 
           {/* Section 1: Global Surface Relief, Kaayi & GI Controls */}
           <div className="p-3 border-b border-white/10 space-y-2.5">
@@ -765,23 +851,50 @@ export default function EditorOverlay({ open, hud, ctrl, onClose }: EditorOverla
               Select any entity in the Scene Hierarchy to inspect components and attach the 3D Transform gizmo.
             </div>
           )}
+            </>
+          )}
         </aside>
       </div>
 
-      {/* ── BOTTOM PANEL: 12-SHOT NLE TIMELINE EDITOR ──────────────────────── */}
-      <div className="pointer-events-auto bg-[#09090b]/94 border-t border-white/12 px-3 py-2.5">
+      {/* ── BOTTOM PANEL: NLE SHOTS TIMELINE & COMPOSABLE MOTIONBRICKS DOCK ── */}
+      <div className="pointer-events-auto bg-[#09090b]/95 border-t border-white/12 px-3 py-2">
         <div className="flex items-center justify-between gap-3 mb-2">
           <div className="flex items-center gap-2">
-            <Film className="w-3.5 h-3.5 text-neutral-400" />
-            <span className="text-[11px] font-screenplay uppercase tracking-wider text-neutral-200">
-              NLE Shot Timeline
-            </span>
+            <div className="flex items-center border border-white/12 bg-black/60">
+              <button
+                type="button"
+                data-testid="bottom-tab-shots"
+                onClick={() => setBottomTab('shots')}
+                className={`flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-screenplay transition-colors ${
+                  bottomTab === 'shots'
+                    ? 'bg-white/18 text-white'
+                    : 'text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                <Film className="w-3 h-3" />
+                <span>Shots ({snapshot?.shots.length ?? hud.shots.length})</span>
+              </button>
+              <button
+                type="button"
+                data-testid="bottom-tab-motionbricks"
+                onClick={() => setBottomTab('motionbricks')}
+                className={`flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-screenplay transition-colors ${
+                  bottomTab === 'motionbricks'
+                    ? 'bg-white/18 text-white'
+                    : 'text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                <Activity className="w-3 h-3" />
+                <span>MotionBricks ({snapshot?.motionBricks.length ?? 0})</span>
+              </button>
+            </div>
+
             <span className="text-[11px] font-screenplay tabular-nums text-neutral-400">
               {formatTimecode(hud.time)} / {formatTimecode(hud.duration)}
             </span>
           </div>
 
-          {activeShot && (
+          {bottomTab === 'shots' && activeShot && (
             <div className="flex items-center gap-2 text-[11px] font-screenplay">
               <span className="text-neutral-300">
                 Shot {activeShot.code}: {activeShot.title}
@@ -857,39 +970,250 @@ export default function EditorOverlay({ open, hud, ctrl, onClose }: EditorOverla
               </button>
             </div>
           )}
+
+          {bottomTab === 'motionbricks' && (() => {
+            const allBricks = snapshot?.motionBricks ?? [];
+            const actors = Array.from(
+              new Set(['justice_lady', ...allBricks.map((b) => b.actorId)]),
+            );
+            const selectedBrick =
+              allBricks.find((b) => b.id === selectedBrickId) ??
+              allBricks.find((b) => b.actorId === brickActorFilter) ??
+              null;
+
+            const patchSelected = (patch: Partial<MotionBrickRecord>) => {
+              if (!ctrl || !selectedBrick) return;
+              ctrl.upsertMotionBrick({ ...selectedBrick, ...patch });
+              refreshEditorState();
+            };
+
+            return (
+              <div className="flex items-center gap-2 text-[11px] font-screenplay overflow-x-auto">
+                <select
+                  data-testid="motionbricks-actor-select"
+                  value={brickActorFilter}
+                  onChange={(e) => {
+                    setBrickActorFilter(e.target.value);
+                    setSelectedBrickId(null);
+                  }}
+                  className="bg-black/75 border border-white/15 px-1.5 py-0.5 text-[11px] text-neutral-100"
+                >
+                  {actors.map((a) => (
+                    <option key={a} value={a} className="bg-[#0b0b0e]">
+                      {a}
+                    </option>
+                  ))}
+                </select>
+
+                {selectedBrick && (
+                  <>
+                    <span className="text-neutral-300 truncate max-w-[140px]" title={selectedBrick.id}>
+                      {selectedBrick.id}
+                    </span>
+                    <label className="flex items-center gap-1 text-neutral-500">
+                      <span>Src</span>
+                      <select
+                        value={selectedBrick.source}
+                        onChange={(e) => patchSelected({ source: e.target.value })}
+                        className="bg-black/70 border border-white/12 px-1 py-0.5 text-neutral-100"
+                      >
+                        {!BUILTIN_MOTION_PRESETS.has(selectedBrick.source) && (
+                          <option value={selectedBrick.source} className="bg-[#0b0b0e]">
+                            {selectedBrick.source}
+                          </option>
+                        )}
+                        {Array.from(BUILTIN_MOTION_PRESETS).map((p) => (
+                          <option key={p} value={p} className="bg-[#0b0b0e]">
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1 text-neutral-500">
+                      <span>In</span>
+                      <input
+                        type="number"
+                        step={0.5}
+                        value={selectedBrick.startT}
+                        onChange={(e) => patchSelected({ startT: Math.max(0, Number(e.target.value)) })}
+                        className="w-12 bg-black/60 border border-white/12 px-1 py-0.5 text-neutral-100 tabular-nums"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-neutral-500">
+                      <span>Out</span>
+                      <input
+                        type="number"
+                        step={0.5}
+                        value={selectedBrick.endT}
+                        onChange={(e) =>
+                          patchSelected({
+                            endT: Math.min(hud.duration, Math.max(selectedBrick.startT + 0.5, Number(e.target.value))),
+                          })
+                        }
+                        className="w-12 bg-black/60 border border-white/12 px-1 py-0.5 text-neutral-100 tabular-nums"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-neutral-500">
+                      <span>Wt</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={selectedBrick.weight}
+                        onChange={(e) =>
+                          patchSelected({ weight: Math.max(0, Math.min(1, Number(e.target.value))) })
+                        }
+                        className="w-12 bg-black/60 border border-white/12 px-1 py-0.5 text-neutral-100 tabular-nums"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      data-testid="motionbrick-toggle-enabled"
+                      onClick={() => patchSelected({ enabled: !selectedBrick.enabled })}
+                      className={`px-2 py-0.5 border text-[10px] ${
+                        selectedBrick.enabled
+                          ? 'border-emerald-400/50 bg-emerald-950/50 text-emerald-200'
+                          : 'border-white/15 bg-black/60 text-neutral-500'
+                      }`}
+                    >
+                      {selectedBrick.enabled ? 'ON' : 'MUTED'}
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete selected MotionBrick"
+                      onClick={() => {
+                        ctrl?.deleteMotionBrick(selectedBrick.id);
+                        setSelectedBrickId(null);
+                        refreshEditorState();
+                      }}
+                      className="p-1 border border-white/12 text-neutral-400 hover:text-red-300"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="motionbrick-add-btn"
+                  onClick={() => {
+                    if (!ctrl) return;
+                    const startT = Number(Math.max(0, hud.time).toFixed(1));
+                    const endT = Number(Math.min(hud.duration, startT + 8).toFixed(1));
+                    const id = `${brickActorFilter}_brick_${Date.now().toString().slice(-4)}`;
+                    ctrl.upsertMotionBrick({
+                      id,
+                      actorId: brickActorFilter,
+                      track: 'rightArm',
+                      source: 'point_eclipse',
+                      prompt: 'Director layered gesture brick',
+                      startT,
+                      endT: Math.max(startT + 1, endT),
+                      easeIn: 0.4,
+                      easeOut: 0.4,
+                      weight: 1,
+                      loop: false,
+                      speed: 1,
+                      enabled: true,
+                    });
+                    setSelectedBrickId(id);
+                    setSaveStatus(`Added MotionBrick ${id}`);
+                    refreshEditorState();
+                  }}
+                  className="flex items-center gap-1 px-2 py-0.5 border border-white/20 bg-white/10 hover:bg-white/20 text-neutral-100 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Brick</span>
+                </button>
+              </div>
+            );
+          })()}
         </div>
 
-        {/* Shot Track Strip */}
-        <div className="flex items-stretch gap-0.5 h-8 mb-1.5">
-          {(snapshot?.shots ?? hud.shots).map((shot) => {
-            const widthPct = ((shot.end - shot.start) / Math.max(hud.duration, 1)) * 100;
-            const isActive = hud.shotCode === shot.code;
-            const isSelected = activeShot?.code === shot.code;
-            return (
-              <button
-                key={shot.code}
-                type="button"
-                style={{ width: `${widthPct}%` }}
-                onClick={() => {
-                  setSelectedShotCode(shot.code);
-                  ctrl?.seek(shot.start + 0.15);
-                }}
-                title={`Shot ${shot.code}: ${shot.title} (${shot.start}s–${shot.end}s)`}
-                className={`px-1.5 text-left border transition-colors overflow-hidden ${
-                  isSelected
-                    ? 'border-white/50 bg-white/18 text-white'
-                    : isActive
-                      ? 'border-white/25 bg-white/10 text-neutral-200'
-                      : 'border-white/10 bg-black/55 text-neutral-400 hover:bg-white/8 hover:text-neutral-200'
-                }`}
-              >
-                <div className="text-[10px] font-screenplay tabular-nums truncate">
-                  {shot.code} · {shot.title}
+        {/* Shot Track Strip OR Multi-Track Composable MotionBricks Lanes */}
+        {bottomTab === 'shots' ? (
+          <div className="flex items-stretch gap-0.5 h-8 mb-1.5">
+            {(snapshot?.shots ?? hud.shots).map((shot) => {
+              const widthPct = ((shot.end - shot.start) / Math.max(hud.duration, 1)) * 100;
+              const isActive = hud.shotCode === shot.code;
+              const isSelected = activeShot?.code === shot.code;
+              return (
+                <button
+                  key={shot.code}
+                  type="button"
+                  style={{ width: `${widthPct}%` }}
+                  onClick={() => {
+                    setSelectedShotCode(shot.code);
+                    ctrl?.seek(shot.start + 0.15);
+                  }}
+                  title={`Shot ${shot.code}: ${shot.title} (${shot.start}s–${shot.end}s)`}
+                  className={`px-1.5 text-left border transition-colors overflow-hidden ${
+                    isSelected
+                      ? 'border-white/50 bg-white/18 text-white'
+                      : isActive
+                        ? 'border-white/25 bg-white/10 text-neutral-200'
+                        : 'border-white/10 bg-black/55 text-neutral-400 hover:bg-white/8 hover:text-neutral-200'
+                  }`}
+                >
+                  <div className="text-[10px] font-screenplay tabular-nums truncate">
+                    {shot.code} · {shot.title}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div data-testid="motionbricks-lanes" className="space-y-1 mb-1.5">
+            {TRACK_META.map((lane) => {
+              const laneBricks = (snapshot?.motionBricks ?? []).filter(
+                (b) => b.actorId === brickActorFilter && b.track === lane.id,
+              );
+              return (
+                <div key={lane.id} className="grid grid-cols-[92px_1fr] items-center gap-1.5">
+                  <span className="text-[10px] font-screenplay text-neutral-400 truncate">
+                    {lane.label}
+                  </span>
+                  <div className="relative h-5 bg-black/60 border border-white/10 overflow-hidden">
+                    {/* Playhead indicator */}
+                    <div
+                      style={{ left: `${(hud.time / Math.max(hud.duration, 1)) * 100}%` }}
+                      className="pointer-events-none absolute top-0 bottom-0 w-px bg-white/70 z-10"
+                    />
+                    {laneBricks.map((brick) => {
+                      const leftPct = (brick.startT / Math.max(hud.duration, 1)) * 100;
+                      const widthPct = Math.max(
+                        1.5,
+                        ((brick.endT - brick.startT) / Math.max(hud.duration, 1)) * 100,
+                      );
+                      const isSel = selectedBrickId === brick.id;
+                      return (
+                        <button
+                          key={brick.id}
+                          type="button"
+                          data-testid={`motionbrick-pill-${brick.id}`}
+                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                          onClick={() => {
+                            setSelectedBrickId(brick.id);
+                            ctrl?.seek((brick.startT + brick.endT) * 0.5);
+                          }}
+                          title={`${brick.id} (${brick.source}) ${brick.startT}s–${brick.endT}s`}
+                          className={`absolute top-0.5 bottom-0.5 px-1 text-[9px] font-screenplay truncate border text-left transition-opacity ${
+                            lane.colorClass
+                          } ${!brick.enabled ? 'opacity-35 line-through' : ''} ${
+                            isSel ? 'ring-1 ring-white z-20' : ''
+                          }`}
+                        >
+                          {brick.source}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </button>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Precision Playhead Scrubber */}
         <input

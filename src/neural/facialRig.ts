@@ -130,3 +130,97 @@ export function applyArkitMorphFrame(
   }
   return true;
 }
+
+/** Complete canonical Apple ARKit 52 facial blendshape registry. */
+export const ARKIT_52_BLENDSHAPES = [
+  'browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight',
+  'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight',
+  'eyeBlinkLeft', 'eyeBlinkRight', 'eyeLookDownLeft', 'eyeLookDownRight',
+  'eyeLookInLeft', 'eyeLookInRight', 'eyeLookOutLeft', 'eyeLookOutRight',
+  'eyeLookUpLeft', 'eyeLookUpRight', 'eyeSquintLeft', 'eyeSquintRight',
+  'eyeWideLeft', 'eyeWideRight',
+  'jawForward', 'jawLeft', 'jawOpen', 'jawRight',
+  'mouthClose', 'mouthDimpleLeft', 'mouthDimpleRight', 'mouthFrownLeft', 'mouthFrownRight',
+  'mouthFunnel', 'mouthLeft', 'mouthLowerDownLeft', 'mouthLowerDownRight',
+  'mouthPressLeft', 'mouthPressRight', 'mouthPucker', 'mouthRight',
+  'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower', 'mouthShrugUpper',
+  'mouthSmileLeft', 'mouthSmileRight', 'mouthStretchLeft', 'mouthStretchRight',
+  'mouthUpperUpLeft', 'mouthUpperUpRight',
+  'noseSneerLeft', 'noseSneerRight', 'tongueOut',
+] as const;
+
+export type ArkitBlendshapeName = (typeof ARKIT_52_BLENDSHAPES)[number];
+
+export const ARKIT_FACIAL_PRESETS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  neutral: {},
+  shot02_unfinished_smile: {
+    mouthSmileLeft: 0.44,
+    mouthSmileRight: 0.38,
+    mouthPressLeft: 0.22,
+    mouthPressRight: 0.24,
+    mouthDimpleLeft: 0.28,
+    mouthDimpleRight: 0.25,
+    browInnerUp: 0.42,
+    eyeSquintLeft: 0.24,
+    eyeSquintRight: 0.24,
+    cheekSquintLeft: 0.18,
+    cheekSquintRight: 0.18,
+  },
+  shot02_fear: {
+    browInnerUp: 0.78,
+    browOuterUpLeft: 0.35,
+    browOuterUpRight: 0.35,
+    eyeWideLeft: 0.68,
+    eyeWideRight: 0.68,
+    jawOpen: 0.26,
+    mouthStretchLeft: 0.54,
+    mouthStretchRight: 0.54,
+    mouthLowerDownLeft: 0.38,
+    mouthLowerDownRight: 0.38,
+    noseSneerLeft: 0.22,
+    noseSneerRight: 0.22,
+  },
+  shot09_38hz_scream: {
+    jawOpen: 0.92,
+    mouthFunnel: 0.46,
+    mouthUpperUpLeft: 0.68,
+    mouthUpperUpRight: 0.68,
+    mouthLowerDownLeft: 0.78,
+    mouthLowerDownRight: 0.78,
+    mouthStretchLeft: 0.72,
+    mouthStretchRight: 0.72,
+    browDownLeft: 0.62,
+    browDownRight: 0.62,
+    browInnerUp: 0.55,
+    eyeSquintLeft: 0.85,
+    eyeSquintRight: 0.85,
+    noseSneerLeft: 0.64,
+    noseSneerRight: 0.64,
+  },
+};
+
+/**
+ * Apply explicit ARKit-52 blendshape weights directly to every skinned mesh under `root`
+ * that exposes matching `morphTargetDictionary` entries. Returns count of applied targets.
+ */
+export function applyArkitWeightsToRoot(
+  root: THREE.Object3D | null | undefined,
+  weights: Record<string, number>,
+): { appliedTargets: number; availableMorphs: string[] } {
+  if (!root) return { appliedTargets: 0, availableMorphs: [] };
+  let appliedTargets = 0;
+  const available = new Set<string>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.morphTargetDictionary || !mesh.morphTargetInfluences) return;
+    for (const [name, idx] of Object.entries(mesh.morphTargetDictionary)) {
+      available.add(name);
+      if (name in weights) {
+        mesh.morphTargetInfluences[idx] = clamp01(weights[name]);
+        appliedTargets++;
+      }
+    }
+  });
+  return { appliedTargets, availableMorphs: Array.from(available) };
+}
+

@@ -10,6 +10,9 @@ import { validateProjectOnDisk } from '../../src/validator/validateProject';
 import { RULES_CATALOG } from '../../src/validator/rules';
 import { inspectGlbFile, inspectSplatFile, inspectBakedGiBinary } from '../../src/validator/assetInspectors';
 import { unwrapGlbUv2 } from '../foil-uv/unwrap';
+import { generateMotionBrickViaSidecar } from '../motion-bridge/motionbricks_bridge';
+import { importExternalAsset } from '../asset-bridges/import_asset';
+import type { MotionBrickTrack } from '../../src/engine/schema/timeline.schema';
 
 const execFileAsync = promisify(execFile);
 
@@ -248,6 +251,48 @@ async function executeStudioTool(name: string, args: Record<string, unknown>) {
       return okText({ ok: true, stdout: stdout.slice(-4000), stderr: stderr.slice(-2000) });
     }
 
+    case 'studio_bake_single_ntc_material': {
+      const projectDir = resolveConfinedProjectDir(String(args.projectId ?? 'narah-justice-lady'));
+      const inputAbs = resolveConfinedPath(WORKSPACE_ROOT, String(args.inputDir));
+      const { stdout, stderr } = await execFileAsync(
+        'npx',
+        [
+          'tsx',
+          'scripts/train_ntc_node.ts',
+          '--project',
+          projectDir,
+          '--single',
+          String(args.materialKey),
+          '--input-dir',
+          inputAbs,
+          '--steps',
+          String(args.steps ?? 240),
+          '--hi-res',
+          '256',
+          '--lo-res',
+          '64',
+        ],
+        { cwd: WORKSPACE_ROOT, maxBuffer: 8 * 1024 * 1024 },
+      );
+      return okText({ ok: true, stdout: stdout.slice(-4000), stderr: stderr.slice(-2000) });
+    }
+
+    case 'studio_import_external_asset': {
+      const projectDir = resolveConfinedProjectDir(String(args.projectId ?? 'narah-justice-lady'));
+      const inputAbs = resolveConfinedPath(WORKSPACE_ROOT, String(args.inputPath));
+      const res = await importExternalAsset({
+        project: projectDir,
+        inputPath: inputAbs,
+        entityId: String(args.entityId),
+        name: typeof args.name === 'string' ? args.name : undefined,
+        sourceKind: (args.sourceKind as 'sand3d' | 'image-to-sculpt' | '3dgrut' | 'supersplat' | 'generic') ?? 'generic',
+        position: Array.isArray(args.position) ? (args.position as [number, number, number]) : undefined,
+        snapToSurface: args.snapToSurface !== false,
+        autoUnwrapUv2: args.autoUnwrapUv2 !== false,
+      });
+      return okText(res);
+    }
+
     // ── 2. SCENE & ECS ───────────────────────────────────────────────────────
     case 'studio_get_scene_graph': {
       try {
@@ -321,6 +366,43 @@ async function executeStudioTool(name: string, args: Record<string, unknown>) {
     case 'studio_save_timeline':
       return okText(await bridge.call('save_timeline', args));
 
+    case 'studio_list_motion_bricks': {
+      try {
+        return okText(await bridge.call('list_motion_bricks', args));
+      } catch {
+        const projectDir = resolveConfinedProjectDir(String(args.projectId ?? 'narah-justice-lady'));
+        const manifest = JSON.parse(fs.readFileSync(path.join(projectDir, 'project.json'), 'utf8')) as {
+          entryTimeline?: string;
+        };
+        if (!manifest.entryTimeline) return okText({ count: 0, motionBricks: [] });
+        const tl = JSON.parse(
+          fs.readFileSync(resolveConfinedPath(projectDir, manifest.entryTimeline), 'utf8'),
+        ) as { motionBricks?: Array<{ actorId?: string }> };
+        const bricks = Array.isArray(tl.motionBricks) ? tl.motionBricks : [];
+        const actorId = typeof args.actorId === 'string' ? args.actorId : undefined;
+        const filtered = actorId ? bricks.filter((b) => b.actorId === actorId) : bricks;
+        return okText({ source: 'disk-fallback', count: filtered.length, motionBricks: filtered });
+      }
+    }
+
+    case 'studio_upsert_motion_brick':
+      return okText(await bridge.call('upsert_motion_brick', args));
+
+    case 'studio_generate_motion_brick': {
+      const projectDir = resolveConfinedProjectDir(String(args.projectId ?? 'narah-justice-lady'));
+      const res = await generateMotionBrickViaSidecar({
+        project: projectDir,
+        brickId: String(args.brickId),
+        actorId: String(args.actorId),
+        track: String(args.track) as MotionBrickTrack,
+        prompt: String(args.prompt),
+        startT: Number(args.startT),
+        endT: Number(args.endT),
+        seed: typeof args.seed === 'number' ? args.seed : 42,
+      });
+      return okText(res);
+    }
+
     // ── 4. LIGHTING & GI ─────────────────────────────────────────────────────
     case 'studio_bake_cpp_gi': {
       const projectDir = resolveConfinedProjectDir(String(args.projectId ?? 'narah-justice-lady'));
@@ -361,6 +443,10 @@ async function executeStudioTool(name: string, args: Record<string, unknown>) {
       return okText(await bridge.call('configure_nedo', args));
     case 'studio_set_lookdev_mode':
       return okText(await bridge.call('set_lookdev_mode', args));
+    case 'studio_inspect_character_rig':
+      return okText(await bridge.call('inspect_character_rig', args));
+    case 'studio_set_arkit_preview':
+      return okText(await bridge.call('set_arkit_preview', args));
 
     // ── 6. SPATIAL QUERY & VISION ────────────────────────────────────────────
     case 'studio_query_raycast':
