@@ -14,6 +14,16 @@ import { TOTAL_NEURAL_MATERIAL_PARAMS } from './neural/neuralMaterials';
 import { PIXEL_NET_OPTICS_PARAM_COUNT } from './neural/pixelNetOptics';
 import { createRadianceCascades3D } from './neural/radianceCascades3D';
 import { createNedoClothSystem } from './neural/nedoCloth';
+import { createStudioStage, type StudioStageController } from './studio/studioStage';
+import {
+  createInitialStudioHudState,
+  type AppMode,
+  type GymControlState,
+  type MuseumControlState,
+  type StudioHudState,
+  type StudioLightPreset,
+  type ZooControlState,
+} from './studio/studioRegistry';
 
 export interface NeuralHudDiagnostics {
   surfacePngs: number;
@@ -55,6 +65,8 @@ export interface FilmHudSnapshot {
   exportProgress: number;
   assetSummary: string;
   neural: NeuralHudDiagnostics;
+  mode: AppMode;
+  studio: StudioHudState;
 }
 
 export interface FilmController {
@@ -72,6 +84,19 @@ export interface FilmController {
   toggleLetterbox: () => void;
   toggleMute: () => void;
   startVideoExport: () => Promise<void>;
+  setMode: (mode: AppMode) => void;
+  setStudioLightPreset: (preset: StudioLightPreset) => void;
+  focusStudioStation: (stationId: string) => void;
+  resetStudioCamera: () => void;
+  updateGymState: (patch: Partial<GymControlState>) => void;
+  updateZooState: (patch: Partial<ZooControlState>) => void;
+  updateMuseumState: (patch: Partial<MuseumControlState>) => void;
+  triggerGymJhatka: () => void;
+  triggerGymClothShockwave: () => void;
+  triggerGymPattiRip: () => void;
+  resetGymPatti: () => void;
+  triggerMuseumFluidDrop: (blood: boolean) => void;
+  clearMuseumFluid: () => void;
   dispose: () => void;
 }
 
@@ -92,17 +117,19 @@ function detectSoftwareGl(): boolean {
 export async function mountJusticeLadyFilm(
   container: HTMLDivElement,
   onHudUpdate: (snap: FilmHudSnapshot) => void,
-  options?: { initialTime?: number; autostart?: boolean },
+  options?: { initialTime?: number; autostart?: boolean; initialMode?: AppMode },
 ): Promise<FilmController> {
   const isSoftwareGl = detectSoftwareGl();
+  const initialMode: AppMode = options?.initialMode ?? 'film';
 
   const state = {
     loaded: false,
     loadProgress: 0,
     loadLabel: 'Indexing JLassets manifest...',
     rendererBackend: 'WebGL2' as 'WebGPU' | 'WebGL2',
+    mode: initialMode as AppMode,
     time: options?.initialTime ?? 0,
-    playing: options?.autostart ?? true,
+    playing: initialMode === 'film' ? (options?.autostart ?? true) : false,
     speed: 1 as 0.25 | 0.5 | 1,
     stepInside: false,
     freeFly: false,
@@ -124,6 +151,8 @@ export async function mountJusticeLadyFilm(
   };
 
   let neuralFluidRef: HandwiredNeuralFluid | null = null;
+  let studioStageRef: StudioStageController | null = null;
+  const fallbackStudioState = createInitialStudioHudState();
 
   const emitHud = (frame?: FilmFrameState) => {
     const fluidDiag = neuralFluidRef?.getDiagnostics();
@@ -132,6 +161,7 @@ export async function mountJusticeLadyFilm(
       loadProgress: state.loadProgress,
       loadLabel: state.loadLabel,
       rendererBackend: state.rendererBackend,
+      mode: state.mode,
       time: state.time,
       playing: state.playing,
       speed: state.speed,
@@ -165,6 +195,7 @@ export async function mountJusticeLadyFilm(
         activeImpulses: fluidDiag?.activeImpulses ?? 0,
         eclipseMorphPct: Math.round((frame?.world.eclipseMix ?? 0) * 100),
       },
+      studio: studioStageRef ? studioStageRef.getHudState() : fallbackStudioState,
     });
   };
 
@@ -318,6 +349,23 @@ export async function mountJusticeLadyFilm(
     isSoftwareGl && !forcePost,
   );
 
+  // Build in-engine Gym, Zoo, and Museum Studio Stage sharing renderer + assets
+  const studioStage = createStudioStage(
+    renderer,
+    assets,
+    neuralFluid,
+    rc3d,
+    isSoftwareGl,
+    nedoCloth.getDiagnostics().backend === 'webgpu-nedo',
+    () => emitHud(),
+  );
+  studioStageRef = studioStage;
+  studioStage.resize(lastWidth, lastHeight);
+  if (state.mode !== 'film') {
+    studioStage.setActiveSpace(state.mode);
+    studioStage.setEnabled(true);
+  }
+
   // Step-Inside camera control state (WASD + Mouse PointerLock + [V] Free-Fly Drone + [C] Return Glide)
   const keys = new Set<string>();
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -374,6 +422,7 @@ export async function mountJusticeLadyFilm(
       lastHeight = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      studioStage.resize(w, h);
       renderer.setPixelRatio(pr);
       renderer.setSize(w, h, false);
     }
@@ -386,7 +435,11 @@ export async function mountJusticeLadyFilm(
     if (!canRender || document.visibilityState === 'hidden') return;
     const canvas = renderer.domElement;
     if (canvas.width < MIN_RENDER_DIM || canvas.height < MIN_RENDER_DIM) return;
-    renderPipeline.render();
+    if (state.mode === 'film') {
+      renderPipeline.render();
+    } else {
+      renderer.render(studioStage.scene, studioStage.camera);
+    }
   };
 
   const onResize = () => {
@@ -477,13 +530,18 @@ export async function mountJusticeLadyFilm(
 
   // Evaluate initial frame, warm up WebGPU cloth vertex GPUBuffers, & mark loaded
   state.loaded = true;
-  nedoCloth.warmupBuffers(() => safeRender());
+  nedoCloth.warmupBuffers(() => {
+    if (state.mode === 'film') safeRender();
+  });
   const firstFrame = sequencer.evaluateFilmAt(state.time, camera, {
     surveillance: state.surveillance,
     stepInside: state.stepInside,
     neuralMix: state.neuralMix,
     debugMode: state.debugMode,
   });
+  if (state.mode !== 'film') {
+    studioStage.update(1 / 60);
+  }
   emitHud(firstFrame);
 
   const tick = () => {
@@ -494,55 +552,64 @@ export async function mountJusticeLadyFilm(
     lastWallTime = now;
 
     if (!state.exporting) {
-      if (state.playing) {
-        state.time += dt * state.speed;
-        if (state.time >= FILM_DURATION) {
-          state.time = FILM_DURATION;
-          state.playing = false;
+      if (state.mode === 'film') {
+        if (state.playing) {
+          state.time += dt * state.speed;
+          if (state.time >= FILM_DURATION) {
+            state.time = FILM_DURATION;
+            state.playing = false;
+          }
         }
-      }
 
-      if (state.stepInside) {
-        updateStepInsideMovement(dt);
-      } else if (returnBlend.active) {
-        returnBlend.progress += dt * 1.45;
-        if (returnBlend.progress >= 1.0) {
-          returnBlend.active = false;
-          returnBlend.progress = 1.0;
+        if (state.stepInside) {
+          updateStepInsideMovement(dt);
+        } else if (returnBlend.active) {
+          returnBlend.progress += dt * 1.45;
+          if (returnBlend.progress >= 1.0) {
+            returnBlend.active = false;
+            returnBlend.progress = 1.0;
+          }
         }
-      }
 
-      const targetNeuralMix = state.neuralPbrEnabled ? 1.0 : 0.0;
-      if (state.playing) {
-        state.neuralMix = THREE.MathUtils.damp(state.neuralMix, targetNeuralMix, 10.0, dt);
-        if (Math.abs(state.neuralMix - targetNeuralMix) < 0.002) {
+        const targetNeuralMix = state.neuralPbrEnabled ? 1.0 : 0.0;
+        if (state.playing) {
+          state.neuralMix = THREE.MathUtils.damp(state.neuralMix, targetNeuralMix, 10.0, dt);
+          if (Math.abs(state.neuralMix - targetNeuralMix) < 0.002) {
+            state.neuralMix = targetNeuralMix;
+          }
+        } else {
           state.neuralMix = targetNeuralMix;
         }
+
+        const frame = sequencer.evaluateFilmAt(
+          state.time,
+          camera,
+          {
+            surveillance: state.surveillance,
+            stepInside: state.stepInside,
+            neuralMix: state.neuralMix,
+            debugMode: state.debugMode,
+          },
+          returnBlend,
+          dt,
+        );
+        lastEclipseMix = frame.world.eclipseMix;
+
+        safeRender();
+        audio.update(frame, camera, state.playing, sequencer.getLatestAudioContext());
+
+        // Throttle React HUD updates to <= 10Hz
+        if (now - lastHudEmit > 100) {
+          lastHudEmit = now;
+          emitHud(frame);
+        }
       } else {
-        state.neuralMix = targetNeuralMix;
-      }
-
-      const frame = sequencer.evaluateFilmAt(
-        state.time,
-        camera,
-        {
-          surveillance: state.surveillance,
-          stepInside: state.stepInside,
-          neuralMix: state.neuralMix,
-          debugMode: state.debugMode,
-        },
-        returnBlend,
-        dt,
-      );
-      lastEclipseMix = frame.world.eclipseMix;
-
-      safeRender();
-      audio.update(frame, camera, state.playing, sequencer.getLatestAudioContext());
-
-      // Throttle React HUD updates to <= 10Hz
-      if (now - lastHudEmit > 100) {
-        lastHudEmit = now;
-        emitHud(frame);
+        studioStage.update(dt);
+        safeRender();
+        if (now - lastHudEmit > 120) {
+          lastHudEmit = now;
+          emitHud();
+        }
       }
     }
 
@@ -768,6 +835,119 @@ export async function mountJusticeLadyFilm(
       emitHud();
     },
     startVideoExport,
+    setMode: (nextMode: AppMode) => {
+      if (state.mode === nextMode) return;
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+      state.mode = nextMode;
+      if (nextMode !== 'film') {
+        state.playing = false;
+        state.stepInside = false;
+        audio.setMuted(true);
+        studioStage.setActiveSpace(nextMode);
+        studioStage.setEnabled(true);
+        studioStage.update(1 / 60);
+      } else {
+        studioStage.setEnabled(false);
+        audio.setMuted(state.muted);
+        sequencer.evaluateFilmAt(state.time, camera, {
+          surveillance: state.surveillance,
+          stepInside: state.stepInside,
+          neuralMix: state.neuralMix,
+          debugMode: state.debugMode,
+        });
+      }
+      try {
+        const url = new URL(window.location.href);
+        if (nextMode === 'film') {
+          url.searchParams.delete('mode');
+        } else {
+          url.searchParams.set('mode', nextMode);
+        }
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // Ignore history restrictions in sandboxed iframes
+      }
+      safeRender();
+      emitHud();
+    },
+    setStudioLightPreset: (preset) => {
+      studioStage.setLightPreset(preset);
+      if (state.mode !== 'film') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    focusStudioStation: (stationId) => {
+      studioStage.focusStation(stationId);
+      if (state.mode !== 'film') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    resetStudioCamera: () => {
+      studioStage.resetOverview();
+      if (state.mode !== 'film') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    updateGymState: (patch) => {
+      studioStage.updateGymState(patch);
+      if (state.mode === 'gym') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    updateZooState: (patch) => {
+      studioStage.updateZooState(patch);
+      if (state.mode === 'zoo') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    updateMuseumState: (patch) => {
+      studioStage.updateMuseumState(patch);
+      if (state.mode === 'museum') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    triggerGymJhatka: () => {
+      studioStage.triggerGymJhatka();
+    },
+    triggerGymClothShockwave: () => {
+      studioStage.triggerGymClothShockwave();
+    },
+    triggerGymPattiRip: () => {
+      studioStage.triggerGymPattiRip();
+      if (state.mode === 'gym') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    resetGymPatti: () => {
+      studioStage.resetGymPatti();
+      if (state.mode === 'gym') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    triggerMuseumFluidDrop: (blood) => {
+      studioStage.triggerMuseumFluidDrop(blood);
+      if (state.mode === 'museum') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    clearMuseumFluid: () => {
+      studioStage.clearMuseumFluid();
+      if (state.mode === 'museum') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
     dispose: () => {
       state.disposed = true;
       cancelAnimationFrame(frameId);
@@ -779,6 +959,7 @@ export async function mountJusticeLadyFilm(
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('mousemove', onMouseMove);
       renderer.domElement.removeEventListener('click', onCanvasClick);
+      studioStage.dispose();
       audio.dispose();
       assets.bakedGi?.dispose();
       nedoCloth.dispose();
@@ -809,6 +990,19 @@ function createNoopController(): FilmController {
     toggleLetterbox: () => {},
     toggleMute: () => {},
     startVideoExport: async () => {},
+    setMode: () => {},
+    setStudioLightPreset: () => {},
+    focusStudioStation: () => {},
+    resetStudioCamera: () => {},
+    updateGymState: () => {},
+    updateZooState: () => {},
+    updateMuseumState: () => {},
+    triggerGymJhatka: () => {},
+    triggerGymClothShockwave: () => {},
+    triggerGymPattiRip: () => {},
+    resetGymPatti: () => {},
+    triggerMuseumFluidDrop: () => {},
+    clearMuseumFluid: () => {},
     dispose: () => {},
   };
 }
