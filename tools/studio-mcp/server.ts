@@ -337,7 +337,14 @@ async function executeStudioTool(name: string, args: Record<string, unknown>) {
           maxBuffer: 8 * 1024 * 1024,
         },
       );
-      return okText({ ok: true, stdout: stdout.slice(-4000), stderr: stderr.slice(-2000) });
+      let hotReloaded = false;
+      try {
+        const reloadRes = (await bridge.call('reload_baked_gi', {}, 8000)) as { reloaded?: boolean };
+        hotReloaded = Boolean(reloadRes?.reloaded);
+      } catch {
+        hotReloaded = false;
+      }
+      return okText({ ok: true, hotReloaded, stdout: stdout.slice(-4000), stderr: stderr.slice(-2000) });
     }
 
     case 'studio_set_debug_view':

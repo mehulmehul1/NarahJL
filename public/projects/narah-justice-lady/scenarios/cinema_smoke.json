@@ -5,6 +5,7 @@
   "mode": "film",
   "description": "Closed-loop headless Chromium cinema smoke audit verifying 4-bounce GI, UV2 monolith throne, Physical Set anti-clipping on Taraazoo, and zero console errors across Acts I-III.",
   "outputDir": ".self-test-out",
+  "contactSheet": "contact_sheet.png",
   "steps": [
     {
       "name": "shot01_liminal_chamber",

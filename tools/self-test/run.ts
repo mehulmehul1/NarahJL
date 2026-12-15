@@ -41,6 +41,7 @@ const ScenarioStepSchema = z.object({
     .optional(),
   assertZeroConsoleErrors: z.boolean().default(true),
   assertNoClip: z.boolean().default(true),
+  assertMinFps: z.number().min(0).optional(),
   capturePng: z.string().optional(),
 });
 
@@ -51,6 +52,7 @@ const ScenarioSchema = z.object({
   mode: z.enum(['film', 'gym', 'zoo', 'museum']).default('film'),
   description: z.string().optional(),
   outputDir: z.string().default('.self-test-out'),
+  contactSheet: z.string().optional(),
   steps: z.array(ScenarioStepSchema).min(1),
 });
 
@@ -59,6 +61,7 @@ interface StepResult {
   seek: number;
   debugMode: string;
   passed: boolean;
+  fpsEstimate?: number;
   consoleErrors: string[];
   physicalSet: {
     staticColliderCount: number;
@@ -126,6 +129,7 @@ function runPw(args: string[], timeoutMs = 45000): string {
     cwd: WORKSPACE_ROOT,
     encoding: 'utf8',
     timeout: timeoutMs,
+    maxBuffer: 16 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
@@ -251,13 +255,14 @@ async function main() {
         const phys = ctrl.getPhysicalSetStatus();
         const errs = ctrl.getConsoleErrors();
         const perf = ctrl.getPerfStats();
-        return JSON.stringify({ phys, errs, backend: perf.rendererBackend, bakedGi: perf.bakedGiLoaded, ntc: perf.ntcLoaded });
+        return JSON.stringify({ phys, errs, fps: perf.fpsEstimate, backend: perf.rendererBackend, bakedGi: perf.bakedGiLoaded, ntc: perf.ntcLoaded });
       }`;
 
       const rawEval = runPw(['eval', evalExpr], 25000);
       const res = parseEvalJson<{
         phys: StepResult['physicalSet'];
         errs: string[];
+        fps: number;
         backend: string;
         bakedGi: boolean;
         ntc: boolean;
@@ -285,6 +290,10 @@ async function main() {
         passed = false;
         failureReason = `Runtime console errors detected: ${res.errs.join('; ')}`;
       }
+      if (passed && typeof step.assertMinFps === 'number' && res.fps < step.assertMinFps) {
+        passed = false;
+        failureReason = `FPS ${res.fps} fell below assertMinFps=${step.assertMinFps}`;
+      }
       if (passed && step.assertNoClip && res.phys) {
         if (res.phys.characterHullCount < 1 || res.phys.activeCapsuleCount < 10) {
           passed = false;
@@ -304,12 +313,42 @@ async function main() {
         seek: step.seek,
         debugMode: step.debugMode,
         passed,
+        fpsEstimate: res.fps,
         consoleErrors: res.errs,
         physicalSet: res.phys,
         pngPath,
         pngBytes,
         failureReason,
       });
+    }
+
+    // Optional multi-timestamp contact-sheet PNG for automated Afterlight visual critique
+    let contactSheetPath: string | undefined;
+    let contactSheetBytes: number | undefined;
+    if (scenario.contactSheet) {
+      const sheetTs = Array.from(
+        new Set(scenario.steps.filter((s) => s.debugMode === 'cinema').map((s) => s.seek)),
+      );
+      const sheetRaw = runPw(
+        [
+          'eval',
+          `() => {
+            const ctrl = window.__film;
+            ctrl.setDebugView('cinema');
+            const out = ctrl.captureContactSheet(${JSON.stringify(sheetTs)}, 3);
+            return JSON.stringify({ dataUrl: out.dataUrl, count: out.timestamps.length });
+          }`,
+        ],
+        45000,
+      );
+      const sheetRes = parseEvalJson<{ dataUrl: string; count: number }>(sheetRaw);
+      if (sheetRes.dataUrl && sheetRes.dataUrl.startsWith('data:image/png;base64,')) {
+        const destAbs = path.join(outDir, path.basename(scenario.contactSheet));
+        const b64 = sheetRes.dataUrl.replace(/^data:image\/png;base64,/, '');
+        fs.writeFileSync(destAbs, Buffer.from(b64, 'base64'));
+        contactSheetPath = path.relative(WORKSPACE_ROOT, destAbs);
+        contactSheetBytes = fs.statSync(destAbs).size;
+      }
     }
 
     const allPassed = stepResults.every((s) => s.passed);
@@ -327,6 +366,8 @@ async function main() {
       stepsPassed: stepResults.filter((s) => s.passed).length,
       stepsTotal: stepResults.length,
       outputDir: keepArtifacts ? path.relative(WORKSPACE_ROOT, outDir) : '(cleaned)',
+      contactSheetPath: keepArtifacts ? contactSheetPath : undefined,
+      contactSheetBytes,
       steps: stepResults,
     };
 

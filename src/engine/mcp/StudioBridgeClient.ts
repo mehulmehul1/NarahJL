@@ -167,6 +167,11 @@ export function connectStudioBridge(controller: FilmController): StudioBridgeHan
         return { ok: true, enabled: Boolean(params.enabled) };
       }
 
+      case 'reload_baked_gi': {
+        const reloaded = await controller.reloadBakedGi();
+        return { ok: reloaded, reloaded };
+      }
+
       case 'get_physical_set_status': {
         return controller.getPhysicalSetStatus();
       }

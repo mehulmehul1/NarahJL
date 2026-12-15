@@ -289,6 +289,7 @@ export interface FilmController {
     bakedGiLoaded: boolean;
     physicalSet: PhysicalSetStatus;
   };
+  reloadBakedGi: () => Promise<boolean>;
   dispose: () => void;
 }
 
@@ -1837,6 +1838,12 @@ export async function mountJusticeLadyFilm(
       bakedGiLoaded: state.bakedGiLoaded,
       physicalSet: physicalSet.getStatus(),
     }),
+    reloadBakedGi: async () => {
+      if (!assets.bakedGi) return false;
+      const ok = await assets.bakedGi.reload();
+      if (ok) safeRender();
+      return ok;
+    },
     dispose: () => {
       state.disposed = true;
       studioBridge.dispose();
@@ -2022,6 +2029,7 @@ function createNoopController(): FilmController {
         staticOverlaps: 0,
       },
     }),
+    reloadBakedGi: async () => false,
     dispose: () => {},
   };
 }

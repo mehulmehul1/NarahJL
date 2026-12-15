@@ -106,6 +106,8 @@ export interface BakedGiBundle {
     uFluorescentK: any,
     uEclipseMix: any,
   ) => any;
+  /** Re-fetch baked lightmaps & SH probes cache-busted and upload straight to live GPU textures. */
+  reload: () => Promise<boolean>;
   dispose: () => void;
 }
 
@@ -586,6 +588,48 @@ export async function loadBakedGiBundle(baseUrl = '/jlassets/baked'): Promise<Ba
       sampleThroneBakedLightmapGI,
       sampleBakedRectLightmapGI,
       sampleBakedProbeSH,
+      reload: async () => {
+        try {
+          const bust = `?t=${Date.now()}`;
+          const freshMetaResp = await fetch(`${baseUrl}/baked_gi_meta.json${bust}`, { cache: 'no-store' });
+          if (!freshMetaResp.ok) return false;
+          const freshMeta = (await freshMetaResp.json()) as BakedGiMeta;
+          if (!freshMeta?.files) return false;
+          const fetchBuf = async (rel: string) => {
+            const r = await fetch(`${resolveFileUrl(rel)}${bust}`, { cache: 'no-store' });
+            if (!r.ok) throw new Error(`HTTP ${r.status} for ${rel}`);
+            return r.arrayBuffer();
+          };
+          const [tBuf, cBuf, stBuf, scBuf] = await Promise.all([
+            fetchBuf(freshMeta.files.lmTube),
+            fetchBuf(freshMeta.files.lmClerestory),
+            fetchBuf(freshMeta.files.probesTube),
+            fetchBuf(freshMeta.files.probesClerestory),
+          ]);
+          const updateTex = (tex: THREE.DataTexture, next: Uint16Array) => {
+            const dst = tex.image?.data as Uint16Array | undefined;
+            if (dst && dst.length === next.length) {
+              dst.set(next);
+              tex.needsUpdate = true;
+            }
+          };
+          updateTex(lmTubeTex, parseNlm1ToHalfRGBA(tBuf).data);
+          updateTex(lmClerestoryTex, parseNlm1ToHalfRGBA(cBuf).data);
+          updateTex(shTubeTex, parseNpr1ToPackedAtlas(stBuf).data);
+          updateTex(shClerestoryTex, parseNpr1ToPackedAtlas(scBuf).data);
+          if (lmThroneTubeTex && lmThroneClerTex && freshMeta.files.lmThroneTube && freshMeta.files.lmThroneClerestory) {
+            const [ttBuf, tcBuf] = await Promise.all([
+              fetchBuf(freshMeta.files.lmThroneTube),
+              fetchBuf(freshMeta.files.lmThroneClerestory),
+            ]);
+            updateTex(lmThroneTubeTex, parseNlm1ToHalfRGBA(ttBuf).data);
+            updateTex(lmThroneClerTex, parseNlm1ToHalfRGBA(tcBuf).data);
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      },
       dispose: () => {
         lmTubeTex.dispose();
         lmClerestoryTex.dispose();
