@@ -40,6 +40,11 @@ import {
   type GymActorId,
   type GymControlState,
 } from './studioRegistry';
+import { JoltWorld } from '../gameplay/physics/JoltWorld';
+import { YukaSystem } from '../gameplay/ai/YukaSystem';
+import { VirtualMeshSystem } from '../engine/render/VirtualMeshSystem';
+import { CrowdBricksSystem } from '../engine/crowds/CrowdBricksSystem';
+import { EventBus } from '../engine/ecs/EventBus';
 
 interface PreparedGymActor {
   id: GymActorId;
@@ -58,7 +63,16 @@ export interface GymSpaceHandle {
   triggerClothShockwave: () => void;
   triggerPattiRip: () => void;
   resetPatti: () => void;
-  update: (dt: number, elapsed: number, state: GymControlState) => { clipTime: number; clipDuration: number };
+  spawnSandboxBox: () => void;
+  triggerSandboxJump: () => void;
+  resetSandboxRagdoll: () => void;
+  randomizeSandboxNavGoal: () => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    state: GymControlState,
+    camera?: THREE.Camera,
+  ) => { clipTime: number; clipDuration: number; sandboxStats: string };
   dispose: () => void;
 }
 
@@ -450,9 +464,272 @@ export function createGymSpace(
   clearanceEnvelopeGroup.add(safeBoxLines);
   g3Group.add(clearanceEnvelopeGroup);
 
+  // =========================================================================
+  // STATION G4 (x = 0.0, z = -6.4): Jolt Physics, Yuka AI, VirtualMesh & CrowdBricks Sandbox
+  // =========================================================================
+  const g4Group = new THREE.Group();
+  g4Group.position.set(0.0, 0, -6.4);
+  group.add(g4Group);
+
+  const g4Floor = createStudioPedestal(11.4, 0.08, 5.4, 0x3b4252);
+  g4Group.add(g4Floor);
+
+  // Two carved static obstacle blocks inside the G4 arena (shared between Jolt & Yuka NavMesh!)
+  const obsMat = new THREE.MeshStandardMaterial({ color: 0x4c566a, roughness: 0.75, metalness: 0.12 });
+  const obsGeoA = new THREE.BoxGeometry(1.1, 0.9, 1.1);
+  const obsMeshA = new THREE.Mesh(obsGeoA, obsMat);
+  obsMeshA.position.set(-1.6, 0.49, 0.2);
+  const obsMeshB = new THREE.Mesh(obsGeoA, obsMat);
+  obsMeshB.position.set(1.6, 0.49, -0.3);
+  g4Group.add(obsMeshA, obsMeshB);
+
+  // CharacterVirtual visual capsule hero
+  const charMat = new THREE.MeshStandardMaterial({ color: 0xa3e635, roughness: 0.4, metalness: 0.2 });
+  const charGeo = new THREE.CapsuleGeometry(0.28, 1.05, 4, 10);
+  const charMesh = new THREE.Mesh(charGeo, charMat);
+  charMesh.position.set(-2.8, 0.9, 1.1);
+  g4Group.add(charMesh);
+
+  // WheeledVehicleController 4-wheel chassis visual
+  const vehGroup = new THREE.Group();
+  vehGroup.position.set(2.4, 0.65, 1.1);
+  const vehBodyMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.45, metalness: 0.35 });
+  const vehWheelMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85, metalness: 0.1 });
+  const vehChassisGeo = new THREE.BoxGeometry(1.15, 0.42, 2.1);
+  const vehChassis = new THREE.Mesh(vehChassisGeo, vehBodyMat);
+  vehGroup.add(vehChassis);
+  const vehWheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12);
+  vehWheelGeo.rotateZ(Math.PI / 2);
+  for (const [wx, wz] of [
+    [-0.58, 0.68],
+    [0.58, 0.68],
+    [-0.58, -0.68],
+    [0.58, -0.68],
+  ]) {
+    const wh = new THREE.Mesh(vehWheelGeo, vehWheelMat);
+    wh.position.set(wx, -0.18, wz);
+    vehGroup.add(wh);
+  }
+  g4Group.add(vehGroup);
+
+  // Jolt SixDOFConstraint pendulum pylon visual
+  const pendPivotMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.06, 2.1, 8),
+    ironMat,
+  );
+  pendPivotMesh.position.set(-0.2, 1.09, -1.5);
+  const pendBobMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.6 });
+  const pendBobGeo = new THREE.SphereGeometry(0.16, 12, 10);
+  const pendBobMesh = new THREE.Mesh(pendBobGeo, pendBobMat);
+  pendBobMesh.position.set(-0.2, 1.45, -1.5);
+  g4Group.add(pendPivotMesh, pendBobMesh);
+
+  // Active Jolt Ragdoll cluster visual (5 capsules synced dynamically)
+  const ragMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5, metalness: 0.2 });
+  const ragMeshes: THREE.Mesh[] = [];
+  const ragGeo = new THREE.SphereGeometry(0.14, 10, 8);
+  for (let i = 0; i < 5; i++) {
+    const rm = new THREE.Mesh(ragGeo, ragMat);
+    rm.position.set(0.35, 1.4 + i * 0.16, 0.4);
+    g4Group.add(rm);
+    ragMeshes.push(rm);
+  }
+
+  // Spawned dynamic physics boxes list
+  const dynBoxGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
+  const dynBoxMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.52, metalness: 0.18 });
+  const dynBoxes: Array<{ id: string; mesh: THREE.Mesh }> = [];
+  let dynBoxCounter = 0;
+
+  // VirtualMeshSystem clusterized TorusKnot pedestal on left bay
+  const vmSourceGeo = new THREE.TorusKnotGeometry(0.55, 0.17, 72, 12);
+  const virtualMeshSys = new VirtualMeshSystem(vmSourceGeo, {
+    maxTrisPerCluster: 84,
+    lodErrorPx: 2.0,
+    frustumCulling: true,
+    material: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.38, metalness: 0.55 }),
+    drawBoundsDebug: true,
+  });
+  virtualMeshSys.group.position.set(-4.35, 1.05, -0.9);
+  g4Group.add(virtualMeshSys.group);
+
+  // CrowdBricks mini 12-agent GPU-instanced patrol ring in background
+  const g4Crowd = new CrowdBricksSystem({
+    agentCount: 12,
+    ringRadiusMinM: 1.6,
+    ringRadiusMaxM: 3.4,
+    silhouetteHeightM: 1.38,
+    fogTint: '#253229',
+    portalCenter: [4.1, 0, -1.2],
+    arenaBounds: { halfX: 5.2, minZ: -2.4, maxZ: 2.2 },
+  });
+  g4Group.add(g4Crowd.group);
+
+  // Yuka AI System (NavMesh + 4 steering & vision agents + NavPath line visualizer)
+  const g4EventBus = new EventBus();
+  const yukaSys = new YukaSystem({ eventBus: g4EventBus });
+  yukaSys.buildNavMesh({
+    boundsMin: [-5.2, 0, -2.3],
+    boundsMax: [5.2, 1, 2.3],
+    cellSizeM: 1.05,
+    obstacles: [
+      { minX: -2.2, maxX: -1.0, minZ: -0.4, maxZ: 0.8 },
+      { minX: 1.0, maxX: 2.2, minZ: -0.9, maxZ: 0.3 },
+    ],
+  });
+
+  const yukaAgentGeo = new THREE.ConeGeometry(0.14, 0.55, 8);
+  yukaAgentGeo.rotateX(Math.PI * 0.5);
+  const yukaAgentMat = new THREE.MeshStandardMaterial({
+    color: 0x34d399,
+    emissive: new THREE.Color(0x064e3b),
+    emissiveIntensity: 0.65,
+    roughness: 0.4,
+  });
+  const yukaAgentPositions: [number, number, number][] = [
+    [-3.4, 0.32, -1.6],
+    [0.0, 0.32, -1.8],
+    [3.2, 0.32, -1.4],
+    [-0.6, 0.32, 1.4],
+  ];
+  for (let i = 0; i < yukaAgentPositions.length; i++) {
+    const agentMesh = new THREE.Mesh(yukaAgentGeo, yukaAgentMat);
+    g4Group.add(agentMesh);
+    yukaSys.createAgent({
+      id: `g4_agent_${i}`,
+      position: yukaAgentPositions[i],
+      maxSpeedMps: 1.85,
+      behaviors: i === 0 ? ['followPath', 'obstacleAvoidance'] : ['wander', 'obstacleAvoidance', 'flocking'],
+      patrolWaypoints: [
+        [-3.4, 0.32, -1.6],
+        [0.0, 0.32, 1.5],
+        [3.4, 0.32, -1.4],
+        [0.0, 0.32, -1.6],
+      ],
+      object3D: agentMesh,
+      vision: { fovDeg: 110, rangeM: 6.5, memorySpanSec: 4.0, eyeHeightM: 0.32 },
+      fuzzyProfile: 'sentinel',
+    });
+  }
+
+  let navPathLine: THREE.Line | null = null;
+  let navGoalIdx = 0;
+  const navGoals: [number, number, number][] = [
+    [3.8, 0.2, 1.5],
+    [-3.8, 0.2, -1.6],
+    [3.6, 0.2, -1.6],
+    [-3.6, 0.2, 1.5],
+  ];
+  const rebuildNavPathLine = () => {
+    if (navPathLine) {
+      g4Group.remove(navPathLine);
+      navPathLine.geometry.dispose();
+    }
+    const pts = yukaSys.findNavPath([-3.8, 0.2, 1.5], navGoals[navGoalIdx]);
+    const vecs = pts.map((p) => new THREE.Vector3(p[0], 0.16, p[2]));
+    const geo = new THREE.BufferGeometry().setFromPoints(vecs);
+    navPathLine = new THREE.Line(
+      geo,
+      new THREE.LineBasicMaterial({ color: 0xa3e635 }),
+    );
+    g4Group.add(navPathLine);
+  };
+  rebuildNavPathLine();
+
+  // Initialize isolated Jolt WASM world for G4 Sandbox cleanly without blocking render mount
+  let g4Jolt: JoltWorld | null = null;
+  let g4Disposed = false;
+  let jumpCooldown = 0;
+  let pendSweepPhase = 0;
+  void JoltWorld.create({ maxBodies: 512 }).then((jw) => {
+    if (g4Disposed) {
+      jw.dispose();
+      return;
+    }
+    g4Jolt = jw;
+    jw.createRigidBody({
+      entityId: 'g4_floor',
+      shape: 'box',
+      motionType: 'static',
+      size: [11.4, 0.2, 5.4],
+      position: [0, -0.02, 0],
+    });
+    jw.createRigidBody({
+      entityId: 'g4_obs_a',
+      shape: 'box',
+      motionType: 'static',
+      size: [1.1, 0.9, 1.1],
+      position: [-1.6, 0.49, 0.2],
+    });
+    jw.createRigidBody({
+      entityId: 'g4_obs_b',
+      shape: 'box',
+      motionType: 'static',
+      size: [1.1, 0.9, 1.1],
+      position: [1.6, 0.49, -0.3],
+    });
+    jw.createCharacterController({
+      entityId: 'g4_hero_capsule',
+      position: [-2.8, 0.2, 1.1],
+      radiusM: 0.28,
+      heightM: 1.45,
+      object3D: charMesh,
+    });
+    jw.createVehicleController({
+      entityId: 'g4_buggy',
+      kind: 'wheeled',
+      position: [2.4, 0.65, 1.1],
+      chassisSize: [1.15, 0.42, 2.1],
+      wheelRadiusM: 0.24,
+      wheelWidthM: 0.18,
+      maxTorqueNm: 420,
+      object3D: vehGroup,
+    });
+    jw.createPropConstraint({
+      entityId: 'g4_pendulum',
+      anchorPosition: [-0.2, 2.05, -1.5],
+      armLengthM: 0.62,
+      propMassKg: 1.4,
+      collisionRadiusM: 0.16,
+      swingDamping: 0.65,
+    });
+    jw.createRagdoll({
+      entityId: 'g4_ragdoll',
+      position: [0.35, 1.45, 0.4],
+      motorDriven: true,
+      totalMassKg: 64,
+    });
+  });
+
+  const spawnSandboxBox = () => {
+    if (!g4Jolt) return;
+    if (dynBoxes.length >= 16) {
+      const oldest = dynBoxes.shift()!;
+      g4Jolt.removeRigidBody(oldest.id);
+      g4Group.remove(oldest.mesh);
+    }
+    const id = `g4_box_${dynBoxCounter++}`;
+    const px = -1.2 + (dynBoxCounter % 5) * 0.6;
+    const pz = -0.8 + ((dynBoxCounter * 3) % 5) * 0.35;
+    const m = new THREE.Mesh(dynBoxGeo, dynBoxMat);
+    m.position.set(px, 3.2, pz);
+    g4Group.add(m);
+    g4Jolt.createRigidBody({
+      entityId: id,
+      shape: 'box',
+      motionType: 'dynamic',
+      size: [0.42, 0.42, 0.42],
+      massKg: 8.5,
+      restitution: 0.35,
+      position: [px, 3.2, pz],
+      object3D: m,
+    });
+    dynBoxes.push({ id, mesh: m });
+  };
+
   let internalClipTime = 0;
 
-  const update = (dt: number, elapsed: number, state: GymControlState) => {
+  const update = (dt: number, elapsed: number, state: GymControlState, camera?: THREE.Camera) => {
     // 1. Update Station G1: active actor + retargeted Mixamo clip + Style MLP + Jhatka
     for (const actor of Object.values(actors)) {
       const active = actor.id === state.actorId;
@@ -607,10 +884,77 @@ export function createGymSpace(
     // 3. Station G3: Toggle Gate-1 Corridor Clearance Wireframe
     clearanceEnvelopeGroup.visible = state.showClearanceBounds;
 
-    return { clipTime: internalClipTime, clipDuration };
+    // 4. Station G4: Update Jolt Physics, Yuka AI, VirtualMeshSystem & CrowdBricksSystem
+    let sandboxStats = 'Jolt loading...';
+    pendSweepPhase += dt;
+    if (g4Jolt) {
+      const heroVx = Math.cos(elapsed * 0.9) * 1.1;
+      const heroVz = Math.sin(elapsed * 0.9) * 0.7;
+      const jSpd = jumpCooldown > 0 ? 4.8 : 0;
+      jumpCooldown = 0;
+      g4Jolt.updateCharacterController('g4_hero_capsule', [heroVx, 0, heroVz], dt, jSpd);
+
+      // Keep vehicle constrained comfortably on G4 plinth
+      const vPos = g4Jolt.getBodyPosition('g4_buggy');
+      const autoThrottle =
+        Math.abs(state.sandboxVehicleThrottle) > 0.01
+          ? state.sandboxVehicleThrottle
+          : vPos && Math.abs(vPos[2]) > 1.75
+            ? -Math.sign(vPos[2]) * 0.45
+            : 0;
+      g4Jolt.setVehicleInput('g4_buggy', autoThrottle, state.sandboxVehicleSteer);
+
+      const pend = g4Jolt.updatePropConstraintAnchor('g4_pendulum', [
+        -0.2 + Math.sin(pendSweepPhase * 1.8) * 0.28,
+        2.05,
+        -1.5,
+      ]);
+      if (pend) {
+        pendBobMesh.position.set(pend.propPos[0], pend.propPos[1], pend.propPos[2]);
+      }
+
+      g4Jolt.step(dt);
+
+      const js = g4Jolt.getStats();
+      const vmStats = virtualMeshSys.update(camera ?? new THREE.PerspectiveCamera(), 900);
+      virtualMeshSys.setBoundsDebugVisible(state.sandboxShowMeshletBounds);
+      g4Crowd.update(elapsed, dt, 1.0, [charMesh.position.x, 0, charMesh.position.z]);
+      yukaSys.update(dt);
+      const yukaSnap = yukaSys.toJSON();
+      sandboxStats = `Jolt ${js.numBodies}b (${(js.usedMemoryBytes / 1024).toFixed(0)}KB) · Yuka ${yukaSnap.agentCount}ai · VM ${vmStats.visibleClusters}/${vmStats.clusterCount} · Crowd 12 (4 DC)`;
+    } else {
+      yukaSys.update(dt);
+      g4Crowd.update(elapsed, dt, 1.0, [0, 0, 0]);
+    }
+
+    return { clipTime: internalClipTime, clipDuration, sandboxStats };
   };
 
   const dispose = () => {
+    g4Disposed = true;
+    g4Jolt?.dispose();
+    g4Jolt = null;
+    yukaSys.dispose();
+    virtualMeshSys.dispose();
+    g4Crowd.dispose();
+    vmSourceGeo.dispose();
+    obsGeoA.dispose();
+    obsMat.dispose();
+    charGeo.dispose();
+    charMat.dispose();
+    vehChassisGeo.dispose();
+    vehWheelGeo.dispose();
+    vehBodyMat.dispose();
+    vehWheelMat.dispose();
+    pendBobGeo.dispose();
+    pendBobMat.dispose();
+    ragGeo.dispose();
+    ragMat.dispose();
+    dynBoxGeo.dispose();
+    dynBoxMat.dispose();
+    yukaAgentGeo.dispose();
+    yukaAgentMat.dispose();
+    navPathLine?.geometry.dispose();
     jointSphereGeo.dispose();
     jointMat.dispose();
     saariData.geometry.dispose();
@@ -634,6 +978,23 @@ export function createGymSpace(
     resetPatti: () => {
       pattiRipActive = false;
       pattiRipProgress = 0.0;
+    },
+    spawnSandboxBox,
+    triggerSandboxJump: () => {
+      jumpCooldown = 0.1;
+    },
+    resetSandboxRagdoll: () => {
+      if (!g4Jolt) return;
+      g4Jolt.createRagdoll({
+        entityId: 'g4_ragdoll',
+        position: [0.35, 1.95, 0.4],
+        motorDriven: false,
+        totalMassKg: 64,
+      });
+    },
+    randomizeSandboxNavGoal: () => {
+      navGoalIdx = (navGoalIdx + 1) % navGoals.length;
+      rebuildNavPathLine();
     },
     update,
     dispose,

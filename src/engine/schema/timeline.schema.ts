@@ -96,6 +96,7 @@ export const MotionBrickSchema = z
     easeIn: z.number().min(0).max(10).default(0.35).describe('Smootherstep fade-in duration in seconds.'),
     easeOut: z.number().min(0).max(10).default(0.35).describe('Smootherstep fade-out duration in seconds.'),
     loop: z.boolean().optional().describe('Loop source clip continuously while active.'),
+    speed: z.number().min(0.1).max(4).optional().describe('Playback speed multiplier for clip-backed bricks (default 1.0).'),
     rootMotionLock: z.boolean().optional().describe('Lock XZ root displacement when layering over staged blocking.'),
     priority: z.number().int().min(0).max(100).optional().describe('Higher priority bricks evaluate later in the stack.'),
     enabled: z.boolean().optional().describe('Optional live mute toggle in [F1] MotionBricks Editor (default true).'),

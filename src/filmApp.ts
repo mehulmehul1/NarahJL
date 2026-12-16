@@ -53,6 +53,13 @@ import {
   type CinemaSequencer,
 } from '@cinema/index';
 import { validateLiveBundle, type ValidationReport } from './validator';
+import {
+  JoltWorld,
+  SpatialQueryApi,
+  YukaSystem,
+  type JoltOverlapHit,
+  type JoltStatsSnapshot,
+} from './gameplay';
 
 export type TransformGizmoMode = 'translate' | 'rotate' | 'scale';
 
@@ -85,6 +92,7 @@ export interface EditorStateSnapshot {
 export interface EngineDebugHandle {
   readonly world: World;
   readonly eventBus: EventBus;
+  readonly query: SpatialQueryApi;
   readonly project: ProjectConfig | null;
   readonly scene: SceneDocument | null;
   readonly timeline: TimelineDocument | null;
@@ -166,6 +174,10 @@ export interface FilmController {
   triggerGymClothShockwave: () => void;
   triggerGymPattiRip: () => void;
   resetGymPatti: () => void;
+  spawnGymSandboxBox: () => void;
+  triggerGymSandboxJump: () => void;
+  resetGymSandboxRagdoll: () => void;
+  randomizeGymNavGoal: () => void;
   triggerMuseumFluidDrop: (blood: boolean) => void;
   clearMuseumFluid: () => void;
   // [F1] Live Studio Viewport Editor API
@@ -263,6 +275,13 @@ export interface FilmController {
     center?: [number, number, number];
     size?: [number, number, number];
   };
+  queryNavPath: (
+    from: [number, number, number],
+    to: [number, number, number],
+  ) => [number, number, number][];
+  queryLineOfSight: (a: [number, number, number], b: [number, number, number]) => boolean;
+  querySphereOverlap: (center: [number, number, number], radiusM?: number) => JoltOverlapHit[];
+  getJoltPhysicsStats: () => JoltStatsSnapshot;
   createSceneEntity: (spec: {
     id: string;
     name: string;
@@ -604,6 +623,25 @@ export async function mountJusticeLadyFilm(
   physicalSet.registerNarahChamberDefaults();
   const motionBricks = new MotionBricksSystem(projectBundle?.timeline?.motionBricks ?? []);
 
+  const joltWorld = await JoltWorld.create({ maxBodies: 1024 }).catch((err) => {
+    console.warn('[NARAH ENGINE] Jolt WASM unavailable, using analytic SpatialQuery fallback:', err);
+    return null;
+  });
+  if (state.disposed) {
+    window.removeEventListener('error', onWindowError);
+    window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    assets.bakedGi?.dispose();
+    neuralFluid.dispose();
+    rc3d.dispose();
+    physicalSet.dispose();
+    joltWorld?.dispose();
+    ecsWorld.dispose();
+    renderer.dispose();
+    return createNoopController();
+  }
+
+  const yukaSystem = new YukaSystem({ eventBus: ecsWorld.eventBus, collisionWorld: physicalSet.world });
+
   const world: FilmWorld = createFilmWorld(
     scene,
     renderer,
@@ -621,6 +659,7 @@ export async function mountJusticeLadyFilm(
     isSoftwareGl,
     physicalSet,
     motionBricks,
+    joltWorld,
   );
   const nedoCloth = await createNedoClothSystem(
     scene,
@@ -635,12 +674,33 @@ export async function mountJusticeLadyFilm(
     nedoCloth.dispose();
     neuralFluid.dispose();
     rc3d.dispose();
+    characters.dispose();
+    yukaSystem.dispose();
+    joltWorld?.dispose();
     physicalSet.dispose();
     world.dispose();
     ecsWorld.dispose();
     renderer.dispose();
     return createNoopController();
   }
+
+  const _tmpBonePos = new THREE.Vector3();
+  const spatialQuery = new SpatialQueryApi({
+    world: ecsWorld,
+    jolt: joltWorld,
+    collisionWorld: physicalSet.world,
+    yuka: yukaSystem,
+    fluid: neuralFluid,
+    bakedGi: assets.bakedGi,
+    getBoneWorldPos: (actorId, boneName) => {
+      const obj = ecsWorld.getObject3D(actorId);
+      if (!obj) return null;
+      const bone = obj.getObjectByName(boneName);
+      if (!bone) return null;
+      bone.getWorldPosition(_tmpBonePos);
+      return [_tmpBonePos.x, _tmpBonePos.y, _tmpBonePos.z];
+    },
+  });
 
   // Bind live Three.js Object3Ds to their declarative ECS entities so inspection & live patching work cleanly
   ecsWorld.bindObject3D('main_camera', camera);
@@ -725,6 +785,14 @@ export async function mountJusticeLadyFilm(
       }
     }
   }
+
+  joltWorld?.syncFromUnifiedCollisionWorld(physicalSet.world);
+  yukaSystem.attachCollisionWorld(physicalSet.world);
+  yukaSystem.buildNavMesh({
+    boundsMin: [-6.5, 0, -24.5],
+    boundsMax: [6.5, 0, 20.5],
+    cellSizeM: 1.5,
+  });
 
   // First-class Gaussian Splatting runtime (explicitly WebGPU-safe!)
   const splatSystem = new SplatSystem(
@@ -829,6 +897,7 @@ export async function mountJusticeLadyFilm(
   const engineHandle: EngineDebugHandle = {
     world: ecsWorld,
     eventBus: ecsWorld.eventBus,
+    query: spatialQuery,
     project: projectBundle?.project ?? null,
     scene: projectBundle?.scene ?? null,
     timeline: projectBundle?.timeline ?? null,
@@ -967,6 +1036,17 @@ export async function mountJusticeLadyFilm(
       }
       lastEclipseMix = frame.world.eclipseMix;
       lastFrame = frame;
+    },
+  });
+
+  ecsWorld.registerSystem({
+    id: 'jolt_yuka_gameplay_sync',
+    phase: 'animation',
+    update: (_world, ctx) => {
+      if (state.mode === 'film') {
+        joltWorld?.step(ctx.dt);
+        yukaSystem.update(ctx.dt, { x: 6.2, z: 22.0 });
+      }
     },
   });
 
@@ -1324,6 +1404,30 @@ export async function mountJusticeLadyFilm(
         safeRender();
       }
     },
+    spawnGymSandboxBox: () => {
+      studioStage.spawnGymSandboxBox();
+      if (state.mode === 'gym') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    triggerGymSandboxJump: () => {
+      studioStage.triggerGymSandboxJump();
+    },
+    resetGymSandboxRagdoll: () => {
+      studioStage.resetGymSandboxRagdoll();
+      if (state.mode === 'gym') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
+    randomizeGymNavGoal: () => {
+      studioStage.randomizeGymNavGoal();
+      if (state.mode === 'gym') {
+        studioStage.update(1 / 60);
+        safeRender();
+      }
+    },
     triggerMuseumFluidDrop: (blood) => {
       studioStage.triggerMuseumFluidDrop(blood);
       if (state.mode === 'museum') {
@@ -1569,7 +1673,7 @@ export async function mountJusticeLadyFilm(
       return ok;
     },
     setArkitPreviewWeights: (actorId, weights) => {
-      characters.setArkitPreviewWeights(actorId, weights);
+      characters.setArkitPreviewWeights(actorId, weights ?? {});
       const frame = sequencer.evaluateFilmAt(state.time, camera, {
         surveillance: state.surveillance,
         stepInside: state.stepInside || cameraOverrideActive,
@@ -1634,8 +1738,11 @@ export async function mountJusticeLadyFilm(
       });
 
       const ent = ecsWorld.getEntity(entityId);
-      if (ent?.components.material) {
-        ecsWorld.patchComponent(entityId, 'material', { ntcKey: maps.materialKey });
+      const validNtcKeys = ['wallConcrete', 'throneStone', 'walkwayFissure', 'floorGrit', 'charcoal'] as const;
+      if (ent?.components.material && (validNtcKeys as readonly string[]).includes(maps.materialKey)) {
+        ecsWorld.patchComponent(entityId, 'material', {
+          ntcKey: maps.materialKey as (typeof validNtcKeys)[number],
+        });
       }
       safeRender();
       return { ok: meshesUpdated > 0, meshesUpdated };
@@ -1813,6 +1920,10 @@ export async function mountJusticeLadyFilm(
         size: [Number(size.x.toFixed(3)), Number(size.y.toFixed(3)), Number(size.z.toFixed(3))],
       };
     },
+    queryNavPath: (from, to) => spatialQuery.findNavPath(from, to),
+    queryLineOfSight: (a, b) => spatialQuery.hasLineOfSight(a, b),
+    querySphereOverlap: (center, radiusM = 0.5) => spatialQuery.sphereOverlap(center, radiusM),
+    getJoltPhysicsStats: () => spatialQuery.getPhysicsStats(),
     createSceneEntity: (spec) => {
       const created = ecsWorld.upsertEntity({
         id: spec.id,
@@ -2026,6 +2137,9 @@ export async function mountJusticeLadyFilm(
       nedoCloth.dispose();
       neuralFluid.dispose();
       rc3d.dispose();
+      characters.dispose();
+      yukaSystem.dispose();
+      joltWorld?.dispose();
       physicalSet.dispose();
       world.dispose();
       renderPipeline.dispose();
@@ -2089,6 +2203,10 @@ function createNoopController(): FilmController {
     triggerGymClothShockwave: () => {},
     triggerGymPattiRip: () => {},
     resetGymPatti: () => {},
+    spawnGymSandboxBox: () => {},
+    triggerGymSandboxJump: () => {},
+    resetGymSandboxRagdoll: () => {},
+    randomizeGymNavGoal: () => {},
     triggerMuseumFluidDrop: () => {},
     clearMuseumFluid: () => {},
     setEditorOpen: () => {},
@@ -2164,6 +2282,23 @@ function createNoopController(): FilmController {
     queryRaycast: () => null,
     queryGroundHeight: () => ({ hit: false, y: 0 }),
     queryEntityBounds: () => ({ found: false }),
+    queryNavPath: (from, to) => [from, to],
+    queryLineOfSight: () => true,
+    querySphereOverlap: () => [],
+    getJoltPhysicsStats: () => ({
+      initialized: false,
+      freeMemoryBytes: 0,
+      totalMemoryBytes: 0,
+      usedMemoryBytes: 0,
+      numBodies: 0,
+      activeRigidBodies: 0,
+      constraintsCount: 0,
+      charactersCount: 0,
+      vehiclesCount: 0,
+      ragdollsCount: 0,
+      propConstraintsCount: 0,
+      stepCount: 0,
+    }),
     createSceneEntity: (spec) => ({ ok: false, entityId: spec.id }),
     deleteSceneEntity: () => ({ ok: false, deleted: false }),
     patchEntityComponent: (entityId, componentKey) => ({ ok: false, entityId, componentKey }),

@@ -37,6 +37,10 @@ export interface GymControlState {
   clothWireframe: boolean;
   pattiRipped: boolean;
   showClearanceBounds: boolean;
+  sandboxVehicleThrottle: number;
+  sandboxVehicleSteer: number;
+  sandboxShowMeshletBounds: boolean;
+  sandboxStats: string;
 }
 
 export interface ZooControlState {
@@ -87,7 +91,7 @@ export const STUDIO_OVERVIEW_CAMERAS: Record<
   StudioSpace,
   { pos: readonly [number, number, number]; target: readonly [number, number, number] }
 > = {
-  gym: { pos: [0.0, 4.4, 12.8], target: [0.0, 1.35, -0.4] },
+  gym: { pos: [0.0, 5.2, 13.8], target: [0.0, 1.25, -2.0] },
   zoo: { pos: [0.0, 4.5, 14.5], target: [0.0, 1.05, 0.8] },
   museum: { pos: [0.0, 5.0, 14.8], target: [0.0, 1.35, -1.2] },
 };
@@ -155,6 +159,26 @@ export const STUDIO_STATIONS: readonly StudioStationSpec[] = [
     ],
     description:
       'Physical 1-meter architectural gauge wall enshrining the exact spatial clearances verified across all 1,801 camera frames.',
+  },
+  {
+    id: 'G4',
+    code: 'G4',
+    space: 'gym',
+    title: 'Jolt Physics & Yuka AI Sandbox',
+    subtitle: 'CharacterVirtual · Vehicle · Ragdoll · NavMesh · Meshlets · Crowd',
+    anchor: [0.0, 0, -6.4],
+    plaquePos: [-6.1, 0, -4.4],
+    plaqueRotY: 0.36,
+    cameraPos: [0.0, 4.2, 2.2],
+    cameraTarget: [0.0, 0.9, -6.6],
+    specs: [
+      'Jolt WASM: Zero-leak CharacterVirtual, 4-wheel Vehicle, Ragdoll & SixDOF',
+      'Yuka AI: 4 autonomous Steering + Vision agents on carved NavMesh',
+      'VirtualMesh: Spatial triangle meshlets + frustum cull + LOD1 proxy',
+      'CrowdBricks: 12-agent GPU-instanced patrol ring in 4 draw calls',
+    ],
+    description:
+      'Live interactive gameplay sandbox verifying Jolt rigid bodies, vehicle suspension, active ragdolls, Yuka AI navigation/vision, virtualized meshlets, and instanced crowds.',
   },
 
   // =========================================================================
@@ -386,6 +410,10 @@ export function createInitialStudioHudState(): StudioHudState {
       clothWireframe: false,
       pattiRipped: false,
       showClearanceBounds: true,
+      sandboxVehicleThrottle: 0,
+      sandboxVehicleSteer: 0,
+      sandboxShowMeshletBounds: true,
+      sandboxStats: 'Initializing Jolt WASM & Yuka AI...',
     },
     zoo: {
       turntableSpin: true,

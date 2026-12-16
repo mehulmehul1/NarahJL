@@ -557,7 +557,8 @@ export class MotionBricksSystem {
       const clip = this.extraClips.get(brick.source) ?? actorClips[brick.source];
       if (!clip) continue;
       const dur = Math.max(0.01, clip.duration);
-      const localT = t - brick.startT;
+      const speed = brick.speed ?? 1.0;
+      const localT = (t - brick.startT) * speed;
       const sampleT = brick.loop === false ? Math.min(dur - 0.001, Math.max(0, localT)) : ((localT % dur) + dur) % dur;
 
       bonesAffected += evaluateMaskedClipOntoBones(

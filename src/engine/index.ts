@@ -8,3 +8,4 @@ export * from './animation';
 export * from './audio';
 export * from './splats';
 export * from './physics';
+export * from './crowds/CrowdBricksSystem';

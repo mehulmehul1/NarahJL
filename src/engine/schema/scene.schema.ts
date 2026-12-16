@@ -297,6 +297,143 @@ export const ColliderComponentSchema = z
   })
   .describe('Unified Physical Set collider shared by NeDO cloth, held props, SurfaceSnap, and clipping validator.');
 
+export const RigidBodyComponentSchema = z
+  .object({
+    motionType: z.enum(['static', 'kinematic', 'dynamic']).default('dynamic').describe('Jolt body motion type.'),
+    shape: z.enum(['box', 'sphere', 'capsule', 'plane']).default('box').describe('Rigid body collision primitive.'),
+    size: Vec3Schema.default([1, 1, 1]).describe('Box extents [w, h, d] in meters.'),
+    radius: z.number().min(0.02).max(50).default(0.5).describe('Sphere/capsule radius in meters.'),
+    height: z.number().min(0.05).max(50).default(1.4).describe('Capsule cylindrical shaft height in meters.'),
+    massKg: z.number().min(0.01).max(100000).default(15.0).describe('Rigid body mass in kilograms.'),
+    friction: z.number().min(0).max(2).default(0.55).describe('Surface friction coefficient [0..2].'),
+    restitution: z.number().min(0).max(1).default(0.15).describe('Bounciness coefficient [0..1].'),
+    linearDamping: z.number().min(0).max(5).default(0.08).describe('Linear velocity damping.'),
+    angularDamping: z.number().min(0).max(5).default(0.12).describe('Angular velocity damping.'),
+    gravityFactor: z.number().min(-2).max(4).default(1.0).describe('Gravity scale multiplier.'),
+  })
+  .describe('JoltPhysics.js rigid-body simulation component.');
+
+export const CharacterControllerComponentSchema = z
+  .object({
+    radiusM: z.number().min(0.15).max(2.0).default(0.32).describe('Capsule radius in meters.'),
+    heightM: z.number().min(0.6).max(3.5).default(1.72).describe('Total standing height in meters.'),
+    massKg: z.number().min(20).max(300).default(72).describe('Virtual character mass in kilograms.'),
+    maxSlopeDeg: z.number().min(10).max(75).default(48).describe('Maximum walkable slope angle in degrees.'),
+    walkSpeedMps: z.number().min(0.5).max(20).default(3.6).describe('Nominal walk speed in m/s.'),
+    sprintSpeedMps: z.number().min(1).max(30).default(6.8).describe('Sprint speed in m/s.'),
+    jumpSpeedMps: z.number().min(0).max(20).default(5.4).describe('Vertical jump impulse in m/s.'),
+  })
+  .describe('Jolt CharacterVirtual kinematic/dynamic character controller.');
+
+export const VehicleControllerComponentSchema = z
+  .object({
+    kind: z.enum(['wheeled', 'motorcycle']).default('wheeled').describe('Jolt vehicle chassis controller type.'),
+    chassisSize: Vec3Schema.default([1.85, 0.72, 4.1]).describe('Chassis box dimensions [w, h, d] in meters.'),
+    massKg: z.number().min(80).max(20000).default(1180).describe('Vehicle chassis mass in kilograms.'),
+    wheelRadiusM: z.number().min(0.15).max(1.5).default(0.36).describe('Wheel radius in meters.'),
+    wheelWidthM: z.number().min(0.08).max(0.8).default(0.24).describe('Wheel tire width in meters.'),
+    maxTorqueNm: z.number().min(50).max(10000).default(520).describe('Engine peak drive torque in Nm.'),
+    maxSteerDeg: z.number().min(5).max(60).default(34).describe('Front axle maximum steer angle in degrees.'),
+  })
+  .describe('Jolt WheeledVehicleController / MotorcycleController component.');
+
+export const RagdollComponentSchema = z
+  .object({
+    preset: z.enum(['humanoid_limbs', 'custom']).default('humanoid_limbs').describe('Multi-body humanoid ragdoll layout.'),
+    motorDriven: z.boolean().default(true).describe('Use DriveToPoseUsingMotors active ragdoll stabilization.'),
+    motorStiffness: z.number().min(0).max(500).default(48).describe('Angular motor frequency/stiffness.'),
+    motorDamping: z.number().min(0).max(10).default(1.2).describe('Angular motor damping ratio.'),
+    totalMassKg: z.number().min(10).max(250).default(66).describe('Total humanoid ragdoll mass in kg.'),
+  })
+  .describe('Jolt active/passive skeletal ragdoll component.');
+
+export const PropConstraintComponentSchema = z
+  .object({
+    kind: z.enum(['hanging_pendulum', 'hinge', 'fixed_socket']).default('hanging_pendulum').describe('Jolt SixDOFConstraint archetype.'),
+    attachEntityId: z.string().default('justice_lady').describe('Parent character or fixture entity id.'),
+    pinBone: z.string().default('m_LeftHand').describe('Canonical m_<Bone> anchor name.'),
+    pivotOffset: Vec3Schema.default([0, -0.06, 0.04]).describe('Local anchor offset from bone world transform.'),
+    armLengthM: z.number().min(0.05).max(3.0).default(0.46).describe('Pendulum rod/chain length in meters.'),
+    propMassKg: z.number().min(0.05).max(50).default(1.15).describe('Suspended prop mass in kg.'),
+    collisionRadiusM: z.number().min(0.03).max(1.0).default(0.11).describe('Prop collision radius against character hulls & throne.'),
+    swingDamping: z.number().min(0).max(10).default(1.8).describe('Pendulum angular damping.'),
+  })
+  .describe('Jolt SixDOFConstraint suspended/held prop constraint (e.g. Justice Lady Taraazoo).');
+
+export const NavMeshComponentSchema = z
+  .object({
+    boundsMin: Vec3Schema.default([-12, -0.2, -34]).describe('Walkable navigation bounds minimum corner.'),
+    boundsMax: Vec3Schema.default([12, 4.0, 34]).describe('Walkable navigation bounds maximum corner.'),
+    cellSizeM: z.number().min(0.25).max(8.0).default(1.5).describe('Grid/polygon tessellation step in meters.'),
+    agentRadiusM: z.number().min(0.1).max(2.0).default(0.35).describe('Inflated obstacle clearance radius.'),
+    autoBuildObstacles: z.boolean().default(true).describe('Carve holes around static furniture/architecture colliders.'),
+  })
+  .describe('Yuka NavMesh & A* spatial pathfinding surface.');
+
+export const AiAgentComponentSchema = z
+  .object({
+    role: z.enum(['patrol', 'pursuer', 'evader', 'witness', 'crowd']).default('crowd').describe('High-level AI archetype.'),
+    maxSpeedMps: z.number().min(0.1).max(25).default(2.6).describe('Steering maximum linear speed in m/s.'),
+    maxForce: z.number().min(0.1).max(100).default(12.0).describe('Maximum steering acceleration force.'),
+    behaviors: z
+      .array(z.enum(['arrive', 'pursuit', 'evade', 'wander', 'obstacleAvoidance', 'offsetPursuit', 'followPath', 'flocking']))
+      .default(['wander', 'obstacleAvoidance'])
+      .describe('Active Yuka steering behaviors.'),
+    targetEntityId: z.string().optional().describe('Optional target entity id for pursuit/evade/arrive.'),
+    patrolWaypoints: z.array(Vec3Schema).default([]).describe('Optional FollowPath world waypoints.'),
+  })
+  .describe('Yuka Vehicle autonomous steering agent component.');
+
+export const VisionSensorComponentSchema = z
+  .object({
+    fovDeg: z.number().min(10).max(360).default(110).describe('Horizontal field of view in degrees.'),
+    rangeM: z.number().min(0.5).max(200).default(16).describe('Maximum sight distance in meters.'),
+    memorySpanSec: z.number().min(0.5).max(60).default(6.0).describe('Yuka MemorySystem retention window in seconds.'),
+    eyeHeightM: z.number().min(0.1).max(4).default(1.52).describe('Sensor eye offset height in meters.'),
+  })
+  .describe('Yuka Vision + MemorySystem line-of-sight perception sensor.');
+
+export const FuzzyBrainComponentSchema = z
+  .object({
+    profile: z.enum(['sentinel', 'companion', 'cultist_dread']).default('cultist_dread').describe('FuzzyModule + Think goal evaluator profile.'),
+    updateHz: z.number().min(1).max(60).default(10).describe('Goal arbitration tick rate in Hz.'),
+    initialState: z.string().default('idle').describe('Initial Yuka StateMachine state key.'),
+  })
+  .describe('Yuka FuzzyModule + Think goal-driven AI brain + StateMachine.');
+
+export const TriggerVolumeComponentSchema = z
+  .object({
+    shape: z.enum(['box', 'sphere']).default('box').describe('Trigger volume geometry shape.'),
+    size: Vec3Schema.default([2.5, 2.5, 2.5]).describe('Trigger box dimensions [w, h, d] in meters.'),
+    radius: z.number().min(0.1).max(100).default(2.0).describe('Trigger sphere radius in meters.'),
+    onEnterEvent: z.string().default('trigger:enter').describe('EventBus event emitted when actor enters.'),
+    onExitEvent: z.string().default('trigger:exit').describe('EventBus event emitted when actor exits.'),
+    once: z.boolean().default(false).describe('Fire at most once per run.'),
+    targetTag: z.string().default('player').describe('Semantic tag filtered for overlaps (or "*" for any).'),
+  })
+  .describe('Spatial EventBus trigger volume for gameplay cues and dialogue.');
+
+export const VirtualMeshComponentSchema = z
+  .object({
+    maxTrisPerCluster: z.number().int().min(16).max(512).default(96).describe('Target triangles per spatial meshlet cluster.'),
+    lodErrorPx: z.number().min(0.25).max(32).default(1.8).describe('Screen-space geometric error budget in pixels.'),
+    frustumCulling: z.boolean().default(true).describe('Enable per-meshlet sphere frustum culling.'),
+    drawBoundsDebug: z.boolean().default(false).describe('Draw color-coded meshlet cluster bounds in lookdev mode.'),
+  })
+  .describe('Nanite-style virtualized meshlet streaming, culling, and screen-space LOD component.');
+
+export const CrowdInstancedComponentSchema = z
+  .object({
+    agentCount: z.number().int().min(1).max(512).default(36).describe('GPU-instanced animated crowd silhouette count.'),
+    startTimeSec: z.number().min(0).default(148.0).describe('Timeline activation timestamp in seconds.'),
+    ringRadiusMinM: z.number().min(1).max(40).default(4.8).describe('Minimum emergence radius around portal/focus.'),
+    ringRadiusMaxM: z.number().min(2).max(60).default(13.5).describe('Maximum dispersion radius around portal/focus.'),
+    silhouetteHeightM: z.number().min(0.8).max(3.0).default(1.74).describe('Canonical anatomical crowd silhouette height in meters.'),
+    fogTint: ColorHexSchema.default('#19211b').describe('Atmospheric misty silhouette tint.'),
+    useMotionBricksPhase: z.boolean().default(true).describe('Drive GPU instance strides & sway from MotionBricks gait phase.'),
+  })
+  .describe('CrowdBricks GPU-instanced animated silhouette crowd with Yuka steering avoidance.');
+
 export const ComponentMapSchema = z
   .object({
     transform: TransformComponentSchema.optional(),
@@ -319,6 +456,18 @@ export const ComponentMapSchema = z
     particles: ParticlesComponentSchema.optional(),
     splat3d: Splat3DComponentSchema.optional(),
     collider: ColliderComponentSchema.optional(),
+    rigidbody: RigidBodyComponentSchema.optional(),
+    characterController: CharacterControllerComponentSchema.optional(),
+    vehicleController: VehicleControllerComponentSchema.optional(),
+    ragdoll: RagdollComponentSchema.optional(),
+    propConstraint: PropConstraintComponentSchema.optional(),
+    navMesh: NavMeshComponentSchema.optional(),
+    aiAgent: AiAgentComponentSchema.optional(),
+    visionSensor: VisionSensorComponentSchema.optional(),
+    fuzzyBrain: FuzzyBrainComponentSchema.optional(),
+    triggerVolume: TriggerVolumeComponentSchema.optional(),
+    virtualMesh: VirtualMeshComponentSchema.optional(),
+    crowdInstanced: CrowdInstancedComponentSchema.optional(),
   })
   .describe('Typed map of Tier-1 components attached to an entity.');
 

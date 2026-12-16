@@ -12,7 +12,9 @@
     "validate": "tsx tools/validate.ts --project public/projects/narah-justice-lady",
     "mcp": "tsx tools/studio-mcp/server.ts",
     "self-test": "tsx tools/self-test/run.ts",
-    "docs:ai": "tsx scripts/generate_ai_docs.ts"
+    "docs:ai": "tsx scripts/generate_ai_docs.ts",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -23,6 +25,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
+    "jolt-physics": "^1.1.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "nedo-web-sim": "^0.6.1",
@@ -31,6 +34,7 @@
     "three": "^0.187.0",
     "vite": "^8.3.0",
     "ws": "^8.23.2",
+    "yuka": "^0.7.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {

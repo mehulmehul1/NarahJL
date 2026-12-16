@@ -45,6 +45,8 @@ import {
   applyArkitWeightsToRoot,
   type ArkitMorphTrack,
 } from './neural/facialRig';
+import { CrowdBricksSystem } from './engine/crowds/CrowdBricksSystem';
+import type { JoltWorld } from './gameplay/physics/JoltWorld';
 
 type AnyAnimKey = FilmAnimKey | CustomMocapKey;
 
@@ -93,6 +95,7 @@ export interface FilmCharacters {
   justiceLady: RiggedActor;
   cultists: Record<CultistState['id'], RiggedActor>;
   portalSilhouettes: RiggedActor[];
+  readonly crowdBricks: CrowdBricksSystem;
   clothMaterials: {
     saariMat: THREE.Material;
     pattiMat: THREE.Material;
@@ -131,6 +134,7 @@ export interface FilmCharacters {
     t: number,
     stepInsideCameraPos?: THREE.Vector3 | null,
   ) => void;
+  dispose: () => void;
 }
 
 /**
@@ -673,6 +677,7 @@ export function createFilmCharacters(
   isSoftwareGl: boolean,
   physicalSet?: PhysicalSet,
   motionBricks?: MotionBricksSystem,
+  joltWorld?: JoltWorld | null,
 ): FilmCharacters {
   const nailGeo = createForgedNailGeometry('straight');
   const nailGeoBent = createForgedNailGeometry('bent');
@@ -1051,6 +1056,33 @@ export function createFilmCharacters(
     portalSilhouettes.push(sil);
   }
 
+  // CrowdBricks GPU-instanced 36 eerie silhouettes (4 draw calls) for Shots 11-12 Dark Portal emergence
+  const crowdBricks = new CrowdBricksSystem({
+    agentCount: 36,
+    ringRadiusMinM: 4.6,
+    ringRadiusMaxM: 13.5,
+    silhouetteHeightM: 1.74,
+    fogTint: '#161f18',
+    portalCenter: [0, 0, -24.5],
+    arenaBounds: { halfX: 11.5, minZ: -32.0, maxZ: 22.0 },
+  });
+  crowdBricks.group.visible = false;
+  scene.add(crowdBricks.group);
+  let lastCrowdEvalT = -1;
+
+  // Register Jolt SixDOFConstraint pendulum mirror for Justice Lady's inseparable Taraazoo
+  if (joltWorld) {
+    joltWorld.createPropConstraint({
+      entityId: 'jl_taraazoo',
+      anchorPosition: [0, 1.32, -5.0],
+      armLengthM: 0.42,
+      propMassKg: 1.15,
+      collisionRadiusM: 0.11,
+      swingDamping: 1.8,
+    });
+  }
+  const _taraazooAnchorPos = new THREE.Vector3();
+
   // Beat 1 (Shot 04): Detached single iron "placed nail" pinched in Crawler's left fingers -> transferred to JL's scalp!
   const crawlerPlacedNail = new THREE.Mesh(nailGeo, forgedIronMat);
   crawlerPlacedNail.name = 'CrawlerPlacedNail';
@@ -1348,6 +1380,10 @@ export function createFilmCharacters(
     if (physicalSet) {
       physicalSet.setThroneActive(t < 123.5);
       physicalSet.world.updateAllCharacterHulls();
+      if (joltWorld) {
+        const jlHull = physicalSet.world.getCharacterHull('justice_lady');
+        if (jlHull) joltWorld.syncCharacterHullCapsules('justice_lady', jlHull);
+      }
     }
 
     // Gravity-stabilize the inseparable Taraazoo weighing scale under true world -Y + coupled spine wave!
@@ -1359,6 +1395,19 @@ export function createFilmCharacters(
       taraazoo.pendulum.quaternion.multiply(_deltaQ);
       _deltaQ.setFromAxisAngle(_axisX, totalSwing * 0.45);
       taraazoo.pendulum.quaternion.multiply(_deltaQ);
+
+      if (joltWorld) {
+        taraazoo.pendulum.getWorldPosition(_taraazooAnchorPos);
+        const joltPendulum = joltWorld.updatePropConstraintAnchor('jl_taraazoo', [
+          _taraazooAnchorPos.x,
+          _taraazooAnchorPos.y,
+          _taraazooAnchorPos.z,
+        ]);
+        if (joltPendulum && Math.abs(t - lastCrowdEvalT) > 0.0005 && Math.abs(t - lastCrowdEvalT) < 0.1) {
+          taraazoo.pendulum.rotateZ(THREE.MathUtils.clamp(joltPendulum.tiltZ * 0.14, -0.18, 0.18));
+          taraazoo.pendulum.rotateX(THREE.MathUtils.clamp(joltPendulum.tiltX * 0.14, -0.18, 0.18));
+        }
+      }
 
       taraazoo.beamGroup.rotation.z = jlState.taraazooTilt + _spineState.taraazooWave * 0.45;
       taraazoo.leftPan.rotation.z = -(jlState.taraazooTilt + _spineState.taraazooWave * 0.45);
@@ -1595,6 +1644,21 @@ export function createFilmCharacters(
         portalSilhouettes[i].root.visible = false;
       }
     }
+
+    // Update 36-agent CrowdBricks GPU-instanced Dark Portal silhouettes across Shots 11-12
+    const crowdBricksEnvelope = Math.max(
+      portalSilhouettesProgress,
+      t >= 146.0 ? Math.min(1, (t - 146.0) / 4.0) : 0,
+    );
+    const crowdDt =
+      lastCrowdEvalT >= 0 && Math.abs(t - lastCrowdEvalT) > 0.0005 && Math.abs(t - lastCrowdEvalT) < 0.2
+        ? Math.abs(t - lastCrowdEvalT)
+        : 1 / 60;
+    lastCrowdEvalT = t;
+    const focusPt: [number, number, number] = stepInsideCameraPos
+      ? [stepInsideCameraPos.x, 0, stepInsideCameraPos.z]
+      : [cultStates.finisher.position.x, 0, cultStates.finisher.position.z];
+    crowdBricks.update(t, crowdDt, crowdBricksEnvelope, focusPt);
 
     // --------------------------------------------------------------------------
     // 4. Weird One's slipping rusty iron nails in Shot 06
@@ -2015,6 +2079,7 @@ export function createFilmCharacters(
     justiceLady,
     cultists,
     portalSilhouettes,
+    crowdBricks,
     clothMaterials: {
       saariMat: jlSaariMat,
       pattiMat,
@@ -2032,5 +2097,8 @@ export function createFilmCharacters(
     getFloorContactImpulses,
     getActiveActorOccluders,
     update: wrappedUpdate,
+    dispose: () => {
+      crowdBricks.dispose();
+    },
   };
 }

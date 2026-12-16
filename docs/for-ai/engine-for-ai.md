@@ -18,7 +18,7 @@ public/projects/<projectId>/
   scenarios/*.json               # Headless --self-test verification scenarios
 ```
 
-## 3. Tier-1 ECS Component Registry (20 Components)
+## 3. Tier-1 ECS Component Registry (32 Components)
 Every entity in `*.scene.json` composes typed Zod-validated components from `src/engine/schema/scene.schema.ts`:
 
 | # | Component Key | Schema Source |
@@ -43,6 +43,18 @@ Every entity in `*.scene.json` composes typed Zod-validated components from `src
 | 18 | `particles` | `SceneSchema -> EntityComponentsSchema.particles` |
 | 19 | `splat3d` | `SceneSchema -> EntityComponentsSchema.splat3d` |
 | 20 | `collider` | `SceneSchema -> EntityComponentsSchema.collider` |
+| 21 | `rigidbody` | `SceneSchema -> EntityComponentsSchema.rigidbody` |
+| 22 | `characterController` | `SceneSchema -> EntityComponentsSchema.characterController` |
+| 23 | `vehicleController` | `SceneSchema -> EntityComponentsSchema.vehicleController` |
+| 24 | `ragdoll` | `SceneSchema -> EntityComponentsSchema.ragdoll` |
+| 25 | `propConstraint` | `SceneSchema -> EntityComponentsSchema.propConstraint` |
+| 26 | `navMesh` | `SceneSchema -> EntityComponentsSchema.navMesh` |
+| 27 | `aiAgent` | `SceneSchema -> EntityComponentsSchema.aiAgent` |
+| 28 | `visionSensor` | `SceneSchema -> EntityComponentsSchema.visionSensor` |
+| 29 | `fuzzyBrain` | `SceneSchema -> EntityComponentsSchema.fuzzyBrain` |
+| 30 | `triggerVolume` | `SceneSchema -> EntityComponentsSchema.triggerVolume` |
+| 31 | `virtualMesh` | `SceneSchema -> EntityComponentsSchema.virtualMesh` |
+| 32 | `crowdInstanced` | `SceneSchema -> EntityComponentsSchema.crowdInstanced` |
 
 ## 4. Physical Set Pillar (`src/engine/physics/`)
 - **`AutoCharacterHull`** (Unreal PHAT equivalent): Automatically derives 14 bone-weighted world-space collision capsules per `retargetRig` actor from actual skinned mesh vertices at load time and updates them every frame.
@@ -53,10 +65,10 @@ Every entity in `*.scene.json` composes typed Zod-validated components from `src
 - **`tools/foil-uv/unwrap.ts`**: Unwraps UV-less sculpted `.glb` assets (e.g. `throne_monolith_4x3.glb`) into a `0.00%`-overlap `TEXCOORD_1` (`uv1`) lightmap atlas (`public/jlassets/baked/throne_monolith_uv2.glb`), using local `foil_wasm.wasm` when compiled or the deterministic chart-projection gutter packer fallback.
 - **`scripts/bake_narah_gi.ts` + `tools/gi-baker/gi_baker.cpp`**: Compiles the native C++17 SAH-BVH path tracer (`-O3 -fopenmp`) and executes Pass 1 (corridor 1024px `lm_tube.bin`/`lm_clerestory.bin` + 32×20×64 L1 SH probes) and Pass 2 (dedicated 512px 4-bounce UV2 lightmap `lm_throne_tube.bin`/`lm_throne_clerestory.bin` for the monolith throne).
 
-## 6. Studio MCP Control Plane (38 Tools)
+## 6. Studio MCP Control Plane (50 Tools)
 Configure `.mcp.json` (already included at repo root) or run `npm run mcp`. Tools tagged `viewport-ws` bridge live over `ws://127.0.0.1:3000/__studio/ws`; `local-cli` tools execute directly on disk with strict path confinement and `execFile` arg arrays.
 
-### 1. Project & Asset Tools (5)
+### 1. Project & Asset Tools (8)
 | Tool | Mode | Parameters | Description |
 |---|---|---|---|
 | `studio_get_project` | `local-cli` | `projectId` | Read and validate project.json manifest, entry scene, entry timeline, and assetRoot for a studio project. |
@@ -64,6 +76,9 @@ Configure `.mcp.json` (already included at repo root) or run `npm run mcp`. Tool
 | `studio_inspect_asset` | `local-cli` | `projectId`, `assetPath` | Run binary pre-write asset inspection on a .glb, .spz/.sog/.ply/.splat Gaussian Splat, or baked GI .bin (UV/UV2, bone count, VRAM budget, handedness, NaN check). |
 | `studio_unwrap_uv2` | `local-cli` | `projectId`, `inputAsset`, `outputAsset`, `resolution`, `marginPx`, `sdLimit` | Run the foil Auto-UV2 pipeline on a sculpted/UV-less .glb to emit a 0.00%-overlap TEXCOORD_1 (uv1) lightmap atlas. |
 | `studio_bake_ntc` | `local-cli` | `projectId`, `hiRes`, `loRes`, `steps` | Re-bake 256x256 Hi / 64x64 Lo Neural Texture Compression (NTC) latent pyramids and MLP weights for a studio project. |
+| `studio_bake_single_ntc_material` | `local-cli` | `projectId`, `materialKey`, `inputDir`, `steps` | Distill a single custom 4-map PBR directory (albedo/normal/height/roughness PNGs) into a 256x256 Hi / 64x64 Lo NTC latent pyramid merged into ntc_weights.json. |
+| `studio_import_external_asset` | `local-cli` | `projectId`, `inputPath`, `entityId`, `name`, `sourceKind`, `position`, `snapToSurface`, `autoUnwrapUv2` | Import an external Sand3D, Image-to-Sculpt, 3DGRUT, or SuperSplat asset (.glb/.spz/.ply/.splat) with Pre-Check, foil UV2 auto-unwrap, and SurfaceSnap registration. |
+| `studio_generate_city_blockout` | `local-cli` | `lat`, `lon`, `radiusM`, `outDir`, `name`, `geojsonPath`, `uv2` | Generate a multi-material city blockout .glb + Zod-validated *.scene.json from (lat, lon, radiusM) or GeoJSON with optional foil UV2 unwrap. |
 
 ### 2. Scene & ECS Graph Tools (8)
 | Tool | Mode | Parameters | Description |
@@ -77,7 +92,7 @@ Configure `.mcp.json` (already included at repo root) or run `npm run mcp`. Tool
 | `studio_snap_to_surface` | `viewport-ws` | `entityId` | Drop an entity flush onto the exact UnifiedCollisionWorld physical surface beneath it (equivalent to [End] in [F1] Editor). |
 | `studio_save_scene` | `viewport-ws` | `projectId` | Validate the live ECS scene against Zod SceneSchema and persist it cleanly to public/projects/<id>/scenes/*.scene.json. |
 
-### 3. Cinema & NLE Timeline Tools (7)
+### 3. Cinema & NLE Timeline Tools (10)
 | Tool | Mode | Parameters | Description |
 |---|---|---|---|
 | `studio_list_shots` | `hybrid` | `projectId` | List all screenplay shots (code, name, act, start, end) and camera tracks from the active timeline. |
@@ -87,6 +102,9 @@ Configure `.mcp.json` (already included at repo root) or run `npm run mcp`. Tool
 | `studio_set_playback` | `viewport-ws` | `playing`, `speed` | Control live Cinema playback state (play/pause) and playback speed multiplier. |
 | `studio_set_grade` | `viewport-ws` | `microDetailStrength`, `kaayiCoverage`, `wearContrast`, `giIntensity`, `exposure` | Live-adjust filmic color grade and surface lookdev uniforms (exposure, micro-detail relief, kaayi moss, wear contrast, GI bounce). |
 | `studio_save_timeline` | `viewport-ws` | `projectId` | Validate and save the live NLE timeline back to public/projects/<id>/timelines/*.timeline.json. |
+| `studio_list_motion_bricks` | `hybrid` | `projectId`, `actorId` | List all composable body-part MotionBricks (full, lowerBody, torsoHead, leftArm, rightArm) on the active timeline. |
+| `studio_upsert_motion_brick` | `viewport-ws` | `id`, `actorId`, `track`, `source`, `prompt`, `startT`, `endT`, `easeIn`, `easeOut`, `weight`, `loop`, `speed`, `enabled` | Create or update a composable MotionBrick track clip live on an actor with PoseInertializer zero-pop easing. |
+| `studio_generate_motion_brick` | `local-cli` | `projectId`, `brickId`, `actorId`, `track`, `prompt`, `startT`, `endT`, `seed` | Call the optional NVlabs/motionbricks PyTorch sidecar (MOTIONBRICKS_SERVER_URL) to synthesize a new .bvh brick, verify ANNY retargeting, and upsert it into the timeline. |
 
 ### 4. Lighting & 4-Bounce GI Tools (3)
 | Tool | Mode | Parameters | Description |
@@ -95,20 +113,26 @@ Configure `.mcp.json` (already included at repo root) or run `npm run mcp`. Tool
 | `studio_set_debug_view` | `viewport-ws` | `mode` | Switch the live viewport shader/debug visualization mode ("cinema" | "gi" | "ntc" | "colliders"). |
 | `studio_toggle_neural_pbr` | `viewport-ws` | `enabled` | Toggle NTC Neural PBR decoding vs baseline PBR material lookdev in the live viewport. |
 
-### 5. Physical Set & Neural Simulation Tools (4)
+### 5. Physical Set & Neural Simulation Tools (7)
 | Tool | Mode | Parameters | Description |
 |---|---|---|---|
 | `studio_get_physical_set_status` | `viewport-ws` | _none_ | Query live Physical Set status (static collider count, AutoCharacterHull count, active capsules, Taraazoo deflections, static overlaps). |
 | `studio_inject_fluid_impulse` | `viewport-ws` | `x`, `z`, `strength`, `radiusM` | Inject a localized wave or crimson blood ripple impulse into the 320-parameter handwired neural fluid grid. |
 | `studio_configure_nedo` | `viewport-ws` | `resetAtTime` | Inspect or adjust live NeDO real-time cloth diagnostics & wind/drape parameters. |
 | `studio_set_lookdev_mode` | `viewport-ws` | `mode` | Switch the live viewport workspace between Film, Gym, Zoo, and Museum. |
+| `studio_inspect_character_rig` | `viewport-ws` | `actorId` | Inspect a rigged character (CharBaby lookdev): ANNY bone count/names, held prop sockets, AutoCharacterHull capsules, PhysSkin cache status, and available ARKit morph targets. |
+| `studio_set_arkit_preview` | `viewport-ws` | `actorId`, `preset`, `weights` | Apply live 52-ARKit facial blendshape weights or a named screenplay preset ("neutral" | "shot02_unfinished_smile" | "shot02_fear" | "shot09_38hz_scream") onto an actor. |
+| `studio_get_physics_stats` | `viewport-ws` | _none_ | Inspect live JoltPhysics WASM heap usage, active rigid bodies, vehicles, ragdolls, characters, and SixDOF constraints. |
 
-### 6. Spatial Query & Vision Capture Tools (5)
+### 6. Spatial Query & Vision Capture Tools (8)
 | Tool | Mode | Parameters | Description |
 |---|---|---|---|
 | `studio_query_raycast` | `viewport-ws` | `origin`, `direction`, `maxDist`, `excludeEntityId` | Cast an analytic ray against the UnifiedCollisionWorld (static set colliders + live AutoCharacterHull capsules). |
 | `studio_query_ground_height` | `viewport-ws` | `x`, `z`, `fromY`, `excludeEntityId` | Query exact physical surface height Y directly beneath world (x, z) inside UnifiedCollisionWorld. |
 | `studio_query_bounds` | `viewport-ws` | `entityId` | Return exact live world-space AABB min, max, center, and size (meters) of an entity. |
+| `studio_query_navpath` | `viewport-ws` | `from`, `to` | Compute a walkable Yuka NavMesh path (array of [x, y, z] waypoints) between two world points. |
+| `studio_query_los` | `viewport-ws` | `a`, `b` | Test unobstructed line-of-sight between two world points across Jolt colliders and UnifiedCollisionWorld. |
+| `studio_query_overlap` | `viewport-ws` | `center`, `radiusM` | Query all Jolt rigid bodies and AutoCharacterHull capsules overlapping a world-space sphere. |
 | `studio_capture_shot` | `viewport-ws` | `timeSec`, `debugMode`, `outputPath` | Seek to an optional timestamp/camera pose, render the live viewport, and return a PNG screenshot for visual critique. |
 | `studio_capture_contact_sheet` | `viewport-ws` | `timestamps`, `columns` | Capture a multi-timestamp labeled contact sheet PNG across key film shots for automated Afterlight visual critique. |
 
@@ -248,8 +272,9 @@ Run via `npm run validate` or MCP `studio_validate_project`. Every `E_*` blocks 
 | `E_SPLAT_01` | **ERROR** | Gaussian Splat binary header corrupt or unparseable | Verify the .ply, .splat, .spz, or .sog file was exported cleanly by 3DGRUT or SuperSplat. |
 | `E_SPLAT_02` | **ERROR** | splat3d.format does not match splat3d.src file extension | Align splat3d.format ("spz" | "sog" | "ply" | "splat") with the file extension of splat3d.src. |
 
-## 8. Installed Studio AI Agent Skills (4)
+## 8. Installed Studio AI Agent Skills (5)
 - **`bmgd-director`** (`skills/bmgd-director/SKILL.md`): Direct deterministic multi-act cinema films and story-driven 3D game sequences via *.timeline.json, Disney 12-Principles blocking, EventBus sync, and Gate-1 camera safety.
+- **`charbaby-director`** (`skills/charbaby-director/SKILL.md`): Directed-Games CharBaby 6-stage character art direction, rigging, ARKit-52 facial performance, and MotionBricks QA workflow for NARAH STUDIO ENGINE.
 - **`image-to-sculpt`** (`skills/image-to-sculpt/SKILL.md`): Convert character and prop concept art into grounded GLBs, canonical m_<Bone> Mixamo/ANNY retarget rigs, zero-swim rest attributes, and NeDO cloth garments.
 - **`neural-shader-craft`** (`skills/neural-shader-craft/SKILL.md`): Senior WebGPU TSL shader craft fusing procedural aesthetics, Pixel-Net per-pixel MLPs, and handwired symbolic-to-(W,b) weight-morphing for Narah Studio Engine.
 - **`reference-to-scene`** (`skills/reference-to-scene/SKILL.md`): Convert concept paintings or architectural references into validated *.scene.json manifests, C++17 4-bounce GI bakes, and visually verified lighting setups.

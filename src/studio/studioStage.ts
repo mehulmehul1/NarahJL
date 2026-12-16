@@ -41,6 +41,10 @@ export interface StudioStageController {
   triggerGymClothShockwave: () => void;
   triggerGymPattiRip: () => void;
   resetGymPatti: () => void;
+  spawnGymSandboxBox: () => void;
+  triggerGymSandboxJump: () => void;
+  resetGymSandboxRagdoll: () => void;
+  randomizeGymNavGoal: () => void;
   triggerMuseumFluidDrop: (blood: boolean) => void;
   clearMuseumFluid: () => void;
   resize: (width: number, height: number) => void;
@@ -337,9 +341,10 @@ export function createStudioStage(
     controls.update();
 
     if (activeSpace === 'gym') {
-      const clipInfo = gym.update(dt, elapsed, hudState.gym);
+      const clipInfo = gym.update(dt, elapsed, hudState.gym, camera);
       hudState.gym.clipTime = clipInfo.clipTime;
       hudState.gym.clipDuration = clipInfo.clipDuration;
+      hudState.gym.sandboxStats = clipInfo.sandboxStats;
     } else if (activeSpace === 'zoo') {
       zoo.update(dt, elapsed, hudState.zoo, uniforms);
     } else {
@@ -408,6 +413,21 @@ export function createStudioStage(
     resetGymPatti: () => {
       hudState.gym.pattiRipped = false;
       gym.resetPatti();
+      onStateChange();
+    },
+    spawnGymSandboxBox: () => {
+      gym.spawnSandboxBox();
+      onStateChange();
+    },
+    triggerGymSandboxJump: () => {
+      gym.triggerSandboxJump();
+    },
+    resetGymSandboxRagdoll: () => {
+      gym.resetSandboxRagdoll();
+      onStateChange();
+    },
+    randomizeGymNavGoal: () => {
+      gym.randomizeSandboxNavGoal();
       onStateChange();
     },
     triggerMuseumFluidDrop: (blood) => {

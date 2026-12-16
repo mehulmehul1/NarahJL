@@ -276,6 +276,30 @@ export function connectStudioBridge(controller: FilmController): StudioBridgeHan
         return controller.queryEntityBounds(String(params.entityId ?? ''));
       }
 
+      case 'query_navpath': {
+        const from = (params.from as [number, number, number]) ?? [0, 0, 0];
+        const to = (params.to as [number, number, number]) ?? [0, 0, -5];
+        const waypoints = controller.queryNavPath(from, to);
+        return { waypoints, waypointCount: waypoints.length };
+      }
+
+      case 'query_los': {
+        const a = (params.a as [number, number, number]) ?? [0, 1.5, 0];
+        const b = (params.b as [number, number, number]) ?? [0, 1.5, -5];
+        return { clear: controller.queryLineOfSight(a, b), a, b };
+      }
+
+      case 'query_overlap': {
+        const center = (params.center as [number, number, number]) ?? [0, 1.0, 0];
+        const radiusM = typeof params.radiusM === 'number' ? params.radiusM : 0.6;
+        const hits = controller.querySphereOverlap(center, radiusM);
+        return { hitCount: hits.length, hits };
+      }
+
+      case 'get_physics_stats': {
+        return controller.getJoltPhysicsStats();
+      }
+
       case 'capture_shot': {
         if (typeof params.debugMode === 'string') {
           controller.setDebugView(params.debugMode as 'cinema' | 'gi' | 'ntc' | 'colliders');

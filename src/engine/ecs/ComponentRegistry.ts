@@ -1,24 +1,36 @@
 import type { ZodTypeAny } from 'zod';
 import {
+  AiAgentComponentSchema,
   ArkitFaceComponentSchema,
   AudioSourceComponentSchema,
   CameraComponentSchema,
+  CharacterControllerComponentSchema,
   ColliderComponentSchema,
   CrowdBrainComponentSchema,
+  CrowdInstancedComponentSchema,
+  FuzzyBrainComponentSchema,
   GradeVolumeComponentSchema,
   InstancedMeshComponentSchema,
   LightComponentSchema,
   MaterialComponentSchema,
   MeshComponentSchema,
+  NavMeshComponentSchema,
   NedoClothComponentSchema,
   NedoSoftBodyComponentSchema,
   NeuralFluidComponentSchema,
   ParticlesComponentSchema,
   PixelNetOpticsComponentSchema,
   ProceduralArchitectureComponentSchema,
+  PropConstraintComponentSchema,
+  RagdollComponentSchema,
   RetargetRigComponentSchema,
+  RigidBodyComponentSchema,
   Splat3DComponentSchema,
   TransformComponentSchema,
+  TriggerVolumeComponentSchema,
+  VehicleControllerComponentSchema,
+  VirtualMeshComponentSchema,
+  VisionSensorComponentSchema,
   VolumetricShaftComponentSchema,
   type ComponentKey,
   type ComponentMap,
@@ -34,7 +46,7 @@ export interface ComponentDescriptor<K extends ComponentKey = ComponentKey> {
 
 /**
  * Typed ComponentRegistry holding schemas, categories, and default factories
- * for all 19 Tier-1 Narah Studio Engine components (including splat3d).
+ * for all 32 Tier-1 Narah Studio Engine components (cinema + Jolt physics + Yuka AI + VirtualMesh + CrowdBricks).
  */
 export class ComponentRegistry {
   private readonly descriptors = new Map<ComponentKey, ComponentDescriptor>();
@@ -264,6 +276,175 @@ export class ComponentRegistry {
         layer: 'prop',
         offset: [0, 0, 0],
         isTrigger: false,
+      }),
+    });
+    this.register({
+      key: 'rigidbody',
+      label: 'Jolt RigidBody',
+      category: 'simulation',
+      schema: RigidBodyComponentSchema,
+      createDefault: () => ({
+        motionType: 'dynamic',
+        shape: 'box',
+        size: [1, 1, 1],
+        radius: 0.5,
+        height: 1.4,
+        massKg: 15,
+        friction: 0.55,
+        restitution: 0.15,
+        linearDamping: 0.08,
+        angularDamping: 0.12,
+        gravityFactor: 1.0,
+      }),
+    });
+    this.register({
+      key: 'characterController',
+      label: 'Jolt CharacterVirtual',
+      category: 'simulation',
+      schema: CharacterControllerComponentSchema,
+      createDefault: () => ({
+        radiusM: 0.32,
+        heightM: 1.72,
+        massKg: 72,
+        maxSlopeDeg: 48,
+        walkSpeedMps: 3.6,
+        sprintSpeedMps: 6.8,
+        jumpSpeedMps: 5.4,
+      }),
+    });
+    this.register({
+      key: 'vehicleController',
+      label: 'Jolt VehicleController',
+      category: 'simulation',
+      schema: VehicleControllerComponentSchema,
+      createDefault: () => ({
+        kind: 'wheeled',
+        chassisSize: [1.85, 0.72, 4.1],
+        massKg: 1180,
+        wheelRadiusM: 0.36,
+        wheelWidthM: 0.24,
+        maxTorqueNm: 520,
+        maxSteerDeg: 34,
+      }),
+    });
+    this.register({
+      key: 'ragdoll',
+      label: 'Jolt Active Ragdoll',
+      category: 'simulation',
+      schema: RagdollComponentSchema,
+      createDefault: () => ({
+        preset: 'humanoid_limbs',
+        motorDriven: true,
+        motorStiffness: 48,
+        motorDamping: 1.2,
+        totalMassKg: 66,
+      }),
+    });
+    this.register({
+      key: 'propConstraint',
+      label: 'Jolt SixDOF Prop Constraint',
+      category: 'simulation',
+      schema: PropConstraintComponentSchema,
+      createDefault: () => ({
+        kind: 'hanging_pendulum',
+        attachEntityId: 'justice_lady',
+        pinBone: 'm_LeftHand',
+        pivotOffset: [0, -0.06, 0.04],
+        armLengthM: 0.46,
+        propMassKg: 1.15,
+        collisionRadiusM: 0.11,
+        swingDamping: 1.8,
+      }),
+    });
+    this.register({
+      key: 'navMesh',
+      label: 'Yuka NavMesh',
+      category: 'simulation',
+      schema: NavMeshComponentSchema,
+      createDefault: () => ({
+        boundsMin: [-12, -0.2, -34],
+        boundsMax: [12, 4.0, 34],
+        cellSizeM: 1.5,
+        agentRadiusM: 0.35,
+        autoBuildObstacles: true,
+      }),
+    });
+    this.register({
+      key: 'aiAgent',
+      label: 'Yuka AI Agent',
+      category: 'character',
+      schema: AiAgentComponentSchema,
+      createDefault: () => ({
+        role: 'crowd',
+        maxSpeedMps: 2.6,
+        maxForce: 12.0,
+        behaviors: ['wander', 'obstacleAvoidance'],
+        patrolWaypoints: [],
+      }),
+    });
+    this.register({
+      key: 'visionSensor',
+      label: 'Yuka Vision Sensor',
+      category: 'character',
+      schema: VisionSensorComponentSchema,
+      createDefault: () => ({
+        fovDeg: 110,
+        rangeM: 16,
+        memorySpanSec: 6.0,
+        eyeHeightM: 1.52,
+      }),
+    });
+    this.register({
+      key: 'fuzzyBrain',
+      label: 'Yuka Fuzzy Brain + FSM',
+      category: 'character',
+      schema: FuzzyBrainComponentSchema,
+      createDefault: () => ({
+        profile: 'cultist_dread',
+        updateHz: 10,
+        initialState: 'idle',
+      }),
+    });
+    this.register({
+      key: 'triggerVolume',
+      label: 'Spatial Trigger Volume',
+      category: 'simulation',
+      schema: TriggerVolumeComponentSchema,
+      createDefault: () => ({
+        shape: 'box',
+        size: [2.5, 2.5, 2.5],
+        radius: 2.0,
+        onEnterEvent: 'trigger:enter',
+        onExitEvent: 'trigger:exit',
+        once: false,
+        targetTag: 'player',
+      }),
+    });
+    this.register({
+      key: 'virtualMesh',
+      label: 'Virtual Meshlets (LOD)',
+      category: 'rendering',
+      schema: VirtualMeshComponentSchema,
+      createDefault: () => ({
+        maxTrisPerCluster: 96,
+        lodErrorPx: 1.8,
+        frustumCulling: true,
+        drawBoundsDebug: false,
+      }),
+    });
+    this.register({
+      key: 'crowdInstanced',
+      label: 'CrowdBricks Instanced Crowd',
+      category: 'character',
+      schema: CrowdInstancedComponentSchema,
+      createDefault: () => ({
+        agentCount: 36,
+        startTimeSec: 148.0,
+        ringRadiusMinM: 4.8,
+        ringRadiusMaxM: 13.5,
+        silhouetteHeightM: 1.74,
+        fogTint: '#19211b',
+        useMotionBricksPhase: true,
       }),
     });
   }

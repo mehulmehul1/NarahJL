@@ -15,10 +15,10 @@ const EXPECTED_FAMILIES: readonly McpToolFamily[] = [
   'docs_discovery',
 ];
 
-test('STUDIO_MCP_TOOLS registers 45 unique Zod-validated tools spanning all 8 studio families', () => {
+test('STUDIO_MCP_TOOLS registers 50 unique Zod-validated tools spanning all 8 studio families', () => {
   assert.ok(
-    STUDIO_MCP_TOOLS.length >= 45,
-    `Expected >= 45 MCP tools, got ${STUDIO_MCP_TOOLS.length}`,
+    STUDIO_MCP_TOOLS.length >= 50,
+    `Expected >= 50 MCP tools, got ${STUDIO_MCP_TOOLS.length}`,
   );
 
   const seenNames = new Set<string>();
@@ -95,6 +95,28 @@ test('MCP tool Zod schemas accept valid arguments and reject malformed inputs', 
   const arkitSchema = z.object(arkitTool.inputShape);
   assert.equal(arkitSchema.safeParse({ preset: 'shot02_unfinished_smile' }).success, true);
   assert.equal(arkitSchema.safeParse({ preset: 'not_a_preset' }).success, false);
+
+  const cityTool = STUDIO_MCP_TOOLS.find((t) => t.name === 'studio_generate_city_blockout');
+  assert.ok(cityTool);
+  const citySchema = z.object(cityTool.inputShape);
+  assert.equal(citySchema.safeParse({ lat: 12.97, lon: 77.59, radiusM: 120 }).success, true);
+  assert.equal(citySchema.safeParse({ radiusM: 5 }).success, false);
+
+  const navTool = STUDIO_MCP_TOOLS.find((t) => t.name === 'studio_query_navpath');
+  assert.ok(navTool);
+  assert.equal(z.object(navTool.inputShape).safeParse({ from: [0, 0, 0], to: [1, 0, -5] }).success, true);
+
+  const losTool = STUDIO_MCP_TOOLS.find((t) => t.name === 'studio_query_los');
+  assert.ok(losTool);
+  assert.equal(z.object(losTool.inputShape).safeParse({ a: [0, 1, 0], b: [0, 1, -4] }).success, true);
+
+  const overlapTool = STUDIO_MCP_TOOLS.find((t) => t.name === 'studio_query_overlap');
+  assert.ok(overlapTool);
+  assert.equal(z.object(overlapTool.inputShape).safeParse({ center: [0, 1, 0], radiusM: 1.5 }).success, true);
+
+  const physStatsTool = STUDIO_MCP_TOOLS.find((t) => t.name === 'studio_get_physics_stats');
+  assert.ok(physStatsTool);
+  assert.equal(z.object(physStatsTool.inputShape).safeParse({}).success, true);
 });
 
 test('createNarahStudioMcpServer instantiates cleanly with all registered tools', () => {

@@ -12,6 +12,7 @@ import { inspectGlbFile, inspectSplatFile, inspectBakedGiBinary } from '../../sr
 import { unwrapGlbUv2 } from '../foil-uv/unwrap';
 import { generateMotionBrickViaSidecar } from '../motion-bridge/motionbricks_bridge';
 import { importExternalAsset } from '../asset-bridges/import_asset';
+import { generateCityBlockout } from '../city-gen/build_city';
 import type { MotionBrickTrack } from '../../src/engine/schema/timeline.schema';
 
 const execFileAsync = promisify(execFile);
@@ -293,6 +294,32 @@ async function executeStudioTool(name: string, args: Record<string, unknown>) {
       return okText(res);
     }
 
+    case 'studio_generate_city_blockout': {
+      const relOut = String(args.outDir ?? '.city-gen-out/default-city');
+      const outAbs = resolveConfinedPath(WORKSPACE_ROOT, relOut);
+      if (outAbs.startsWith(PROJECTS_BASE + path.sep) || outAbs === PROJECTS_BASE) {
+        throw new Error('outDir cannot write directly into public/projects/.');
+      }
+      const geojsonAbs =
+        typeof args.geojsonPath === 'string' && args.geojsonPath.trim()
+          ? resolveConfinedPath(WORKSPACE_ROOT, args.geojsonPath.trim())
+          : undefined;
+      const res = await generateCityBlockout({
+        lat: Number(args.lat ?? 12.9716),
+        lon: Number(args.lon ?? 77.5946),
+        radiusM: Number(args.radiusM ?? 120),
+        outDir: outAbs,
+        name: typeof args.name === 'string' ? args.name : 'city_blockout',
+        geojsonPath: geojsonAbs,
+        uv2: Boolean(args.uv2),
+      });
+      return okText({
+        ...res,
+        glbPath: path.relative(WORKSPACE_ROOT, res.glbPath),
+        sceneJsonPath: path.relative(WORKSPACE_ROOT, res.sceneJsonPath),
+      });
+    }
+
     // ── 2. SCENE & ECS ───────────────────────────────────────────────────────
     case 'studio_get_scene_graph': {
       try {
@@ -447,6 +474,8 @@ async function executeStudioTool(name: string, args: Record<string, unknown>) {
       return okText(await bridge.call('inspect_character_rig', args));
     case 'studio_set_arkit_preview':
       return okText(await bridge.call('set_arkit_preview', args));
+    case 'studio_get_physics_stats':
+      return okText(await bridge.call('get_physics_stats', args));
 
     // ── 6. SPATIAL QUERY & VISION ────────────────────────────────────────────
     case 'studio_query_raycast':
@@ -455,6 +484,12 @@ async function executeStudioTool(name: string, args: Record<string, unknown>) {
       return okText(await bridge.call('query_ground_height', args));
     case 'studio_query_bounds':
       return okText(await bridge.call('query_bounds', args));
+    case 'studio_query_navpath':
+      return okText(await bridge.call('query_navpath', args));
+    case 'studio_query_los':
+      return okText(await bridge.call('query_los', args));
+    case 'studio_query_overlap':
+      return okText(await bridge.call('query_overlap', args));
 
     case 'studio_capture_shot': {
       const res = (await bridge.call('capture_shot', args, 25000)) as {

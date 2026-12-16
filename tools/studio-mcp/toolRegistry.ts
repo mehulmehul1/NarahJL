@@ -4,7 +4,7 @@ import { z } from 'zod';
  * ============================================================================
  * NARAH STUDIO ENGINE — MCP TOOL REGISTRY (SINGLE SOURCE OF TRUTH)
  * ============================================================================
- * Every MCP tool definition (38 precision tools across 8 studio families) lives
+ * Every MCP tool definition (50 precision tools across 8 studio families) lives
  * here with strict Zod input schemas, descriptions, and execution target tags
  * (`local-cli` vs `viewport-ws` vs `hybrid`).
  *
@@ -125,6 +125,21 @@ export const STUDIO_MCP_TOOLS = [
       position: Vec3Arg.optional().describe('Initial world position [x, y, z].'),
       snapToSurface: z.boolean().default(true).describe('Drop imported mesh flush onto physical set surface.'),
       autoUnwrapUv2: z.boolean().default(true).describe('Automatically run foil UV2 unwrap when GLB lacks TEXCOORD_1.'),
+    },
+  },
+  {
+    name: 'studio_generate_city_blockout',
+    family: 'project_asset',
+    execution: 'local-cli',
+    description: 'Generate a multi-material city blockout .glb + Zod-validated *.scene.json from (lat, lon, radiusM) or GeoJSON with optional foil UV2 unwrap.',
+    inputShape: {
+      lat: z.number().min(-90).max(90).default(12.9716).describe('Seed latitude in decimal degrees.'),
+      lon: z.number().min(-180).max(180).default(77.5946).describe('Seed longitude in decimal degrees.'),
+      radiusM: z.number().min(30).max(800).default(120).describe('City blockout half-extent radius in meters.'),
+      outDir: z.string().default('.city-gen-out/default-city').describe('Workspace-relative output directory outside public/projects/.'),
+      name: z.string().regex(/^[a-z0-9_-]{2,48}$/).default('city_blockout').describe('Output slug for .glb and .scene.json.'),
+      geojsonPath: z.string().optional().describe('Optional workspace-relative GeoJSON polygon footprint file.'),
+      uv2: z.boolean().default(false).describe('Run foil Auto-UV2 unwrap pass on generated city .glb.'),
     },
   },
 
@@ -463,6 +478,43 @@ export const STUDIO_MCP_TOOLS = [
     inputShape: {
       entityId: z.string().min(1).describe('Entity ID whose live Three.js bounds to measure.'),
     },
+  },
+  {
+    name: 'studio_query_navpath',
+    family: 'spatial_vision',
+    execution: 'viewport-ws',
+    description: 'Compute a walkable Yuka NavMesh path (array of [x, y, z] waypoints) between two world points.',
+    inputShape: {
+      from: Vec3Arg.describe('Start world position [x, y, z].'),
+      to: Vec3Arg.describe('Destination world position [x, y, z].'),
+    },
+  },
+  {
+    name: 'studio_query_los',
+    family: 'spatial_vision',
+    execution: 'viewport-ws',
+    description: 'Test unobstructed line-of-sight between two world points across Jolt colliders and UnifiedCollisionWorld.',
+    inputShape: {
+      a: Vec3Arg.describe('Origin world position [x, y, z].'),
+      b: Vec3Arg.describe('Target world position [x, y, z].'),
+    },
+  },
+  {
+    name: 'studio_query_overlap',
+    family: 'spatial_vision',
+    execution: 'viewport-ws',
+    description: 'Query all Jolt rigid bodies and AutoCharacterHull capsules overlapping a world-space sphere.',
+    inputShape: {
+      center: Vec3Arg.describe('Sphere query center [x, y, z] in meters.'),
+      radiusM: z.number().min(0.05).max(25).default(0.6).describe('Sphere query radius in meters.'),
+    },
+  },
+  {
+    name: 'studio_get_physics_stats',
+    family: 'physics_neural',
+    execution: 'viewport-ws',
+    description: 'Inspect live JoltPhysics WASM heap usage, active rigid bodies, vehicles, ragdolls, characters, and SixDOF constraints.',
+    inputShape: {},
   },
   {
     name: 'studio_capture_shot',

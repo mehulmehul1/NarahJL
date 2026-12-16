@@ -9,9 +9,9 @@ import { STUDIO_MCP_TOOLS, type McpToolFamily } from '../tools/studio-mcp/toolRe
  * NARAH STUDIO ENGINE — AUTO-GENERATED AI AGENT DOCUMENTATION GENERATOR
  * ============================================================================
  * Introspects live engine registries as the single source of truth:
- *   - `defaultComponentRegistry` (20 Tier-1 Zod-validated ECS components)
+ *   - `defaultComponentRegistry` (32 Tier-1 Zod-validated ECS components)
  *   - `RULES_CATALOG` (87 machine-readable `E_*`/`W_*` static validator rules)
- *   - `STUDIO_MCP_TOOLS` (38 live Studio MCP tools across 8 families)
+ *   - `STUDIO_MCP_TOOLS` (50 live Studio MCP tools across 8 families)
  *   - `skills/` (installed Studio AI Agent Skills)
  *
  * Emits:
@@ -67,8 +67,10 @@ function generateLlmsTxt(
     '- Dev Server (port 3000 + live `/__studio/ws` relay + JSON save): `npm run dev`',
     '- Static Project Validator (87 rules, E_CLIP + 1,801-frame corridor audit): `npm run validate`',
     '- Headless Chromium `--self-test` Scenario Runner: `npm run self-test -- --scenario public/projects/narah-justice-lady/scenarios/cinema_smoke.json`',
-    '- Local AI-Native MCP Server (stdio -> live viewport WS): `npm run mcp`',
+    '- Local AI-Native MCP Server (stdio -> live viewport WS, 50 tools): `npm run mcp`',
     '- Regenerate AI Docs from Code: `npm run docs:ai`',
+    '- Procedural City Blockout Generator: `npx tsx tools/city-gen/build_city.ts --lat 12.9716 --lon 77.5946 --radius 140 --out-dir .city-gen-out/default`',
+    '- Native Desktop Packaging (Tauri v2): `npm run desktop:dev` / `npm run desktop:build`',
     '- Re-bake C++17 4-Bounce GI + `foil` Auto-UV2 Throne: `npx tsx scripts/bake_narah_gi.ts --project public/projects/narah-justice-lady`',
     '- Re-bake 256x256 Hi / 64x64 Lo NTC Neural Textures: `npx tsx scripts/train_ntc_node.ts --project public/projects/narah-justice-lady`',
     '- Standalone `foil` Auto-UV2 Unwrapper: `npx tsx tools/foil-uv/unwrap.ts --in <src.glb> --out <uv2.glb>`',
@@ -83,12 +85,14 @@ function generateLlmsTxt(
     '## Architecture & Reference Files',
     '- Full AI Manual: `docs/for-ai/engine-for-ai.md`',
     '- Engine ECS & Schemas: `src/engine/schema/` (`project.schema.ts`, `scene.schema.ts`, `timeline.schema.ts`, `prefab.schema.ts`)',
+    '- Gameplay Physics, AI & Spatial Queries: `src/gameplay/` (`physics/JoltWorld.ts`, `ai/YukaSystem.ts`, `SpatialQueryApi.ts`, `InputActionMap.ts`, `DialogueAndTriggers.ts`, `SaveState.ts`)',
     '- Physical Set Engine: `src/engine/physics/` (`AutoCharacterHull.ts`, `UnifiedCollisionWorld.ts`, `PhysicalSet.ts`)',
+    '- Virtual Mesh & Crowd Instancing: `src/engine/render/VirtualMeshSystem.ts`, `src/engine/crowds/CrowdBricksSystem.ts`',
     '- Gaussian Splats (WebGPU-safe): `src/engine/splats/SplatSystem.ts`',
     '- Static Rule Validator: `src/validator/` (`rules.ts`, `assetInspectors.ts`, `validateProject.ts`)',
     '- Live `[F1]` Studio Viewport Editor: `src/editor/EditorOverlay.tsx`',
     '- Studio MCP Server & Tool Registry: `tools/studio-mcp/server.ts`, `tools/studio-mcp/toolRegistry.ts`, `.mcp.json`',
-    '- `foil` Auto-UV2 Pipeline: `tools/foil-uv/unwrap.ts`, `tools/foil-uv/BUILD_FOIL_WASM.md`',
+    '- `foil` Auto-UV2 & City Gen: `tools/foil-uv/unwrap.ts`, `tools/city-gen/build_city.ts`',
     '',
     `## Tier-1 ECS Components (${components.length})`,
     `- ${components.join(', ')}`,

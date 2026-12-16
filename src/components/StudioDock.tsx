@@ -12,6 +12,8 @@ import {
   Bone,
   Layers,
   Trash2,
+  Box,
+  Navigation,
 } from 'lucide-react';
 import type { FilmController } from '../filmApp';
 import type { FilmAnimKey } from '../assets';
@@ -67,6 +69,7 @@ const SHORT_TAB_TITLES: Record<string, string> = {
   G1: 'Mocap Rig',
   G2: 'Cloth & Grip',
   G3: 'Scale Metrics',
+  G4: 'Physics & AI',
   Z1: 'Characters & Props',
   Z2: 'Shader Balls',
   Z3: 'Lookdev Lighting',
@@ -346,6 +349,105 @@ export default function StudioDock({ space, studio, ctrl, onHideDock }: StudioDo
               <span>Walkway {NARAH_METRICS.walkwayWidthM.toFixed(2)}m</span>
               <span className="text-neutral-600">·</span>
               <span>Soffit {NARAH_METRICS.sideAisleSoffitY.toFixed(2)}m</span>
+            </div>
+          </>
+        )}
+
+        {/* G4: Jolt Physics & Yuka AI Sandbox */}
+        {stationId === 'G4' && (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => ctrl?.spawnGymSandboxBox()}
+                className="flex items-center gap-1 px-2.5 py-1 bg-neutral-100 text-neutral-950 font-medium hover:bg-white transition-colors whitespace-nowrap shrink-0"
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>Spawn Box</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => ctrl?.triggerGymSandboxJump()}
+                className="flex items-center gap-1 px-2.5 py-1 border border-lime-500/40 bg-lime-950/80 text-lime-100 hover:bg-lime-900/80 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>Jump Capsule</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => ctrl?.resetGymSandboxRagdoll()}
+                className="flex items-center gap-1 px-2.5 py-1 border border-rose-500/45 bg-rose-950/75 text-rose-100 hover:bg-rose-900/80 transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Drop Ragdoll</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => ctrl?.randomizeGymNavGoal()}
+                className="flex items-center gap-1 px-2.5 py-1 border border-white/15 text-neutral-200 hover:text-white hover:border-white/35 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>Cycle NavPath</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  ctrl?.updateGymState({
+                    sandboxShowMeshletBounds: !studio.gym.sandboxShowMeshletBounds,
+                  })
+                }
+                aria-pressed={studio.gym.sandboxShowMeshletBounds}
+                className={`flex items-center gap-1 px-2.5 py-1 border transition-colors whitespace-nowrap shrink-0 ${
+                  studio.gym.sandboxShowMeshletBounds
+                    ? 'bg-white/15 border-white/40 text-white'
+                    : 'border-white/12 text-neutral-300 hover:text-white'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Meshlet Bounds</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-neutral-300 whitespace-nowrap shrink-0">
+                <span>Throttle</span>
+                <input
+                  type="range"
+                  aria-label="Vehicle sandbox throttle"
+                  min={-1}
+                  max={1}
+                  step={0.05}
+                  value={studio.gym.sandboxVehicleThrottle}
+                  onChange={(e) =>
+                    ctrl?.updateGymState({ sandboxVehicleThrottle: Number(e.target.value) })
+                  }
+                  className="cinema-scrubber w-20"
+                />
+              </label>
+
+              <label className="flex items-center gap-1.5 text-neutral-300 whitespace-nowrap shrink-0">
+                <span>Steer</span>
+                <input
+                  type="range"
+                  aria-label="Vehicle sandbox steer"
+                  min={-1}
+                  max={1}
+                  step={0.05}
+                  value={studio.gym.sandboxVehicleSteer}
+                  onChange={(e) =>
+                    ctrl?.updateGymState({ sandboxVehicleSteer: Number(e.target.value) })
+                  }
+                  className="cinema-scrubber w-20"
+                />
+              </label>
+
+              <span className="font-screenplay text-[11px] text-neutral-300 tabular-nums whitespace-nowrap shrink-0">
+                {studio.gym.sandboxStats}
+              </span>
             </div>
           </>
         )}

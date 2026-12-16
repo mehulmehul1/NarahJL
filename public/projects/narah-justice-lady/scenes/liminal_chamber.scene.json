@@ -309,6 +309,12 @@
           "ntcKey": "throneStone",
           "bakedGiMode": "probes",
           "dissolveWithEclipse": true
+        },
+        "virtualMesh": {
+          "maxTrisPerCluster": 96,
+          "lodErrorPx": 1.8,
+          "frustumCulling": true,
+          "drawBoundsDebug": false
         }
       }
     },
@@ -578,6 +584,20 @@
           "spatial": true,
           "gain": 0.9,
           "loop": true
+        },
+        "propConstraint": {
+          "kind": "hanging_pendulum",
+          "attachEntityId": "justice_lady",
+          "pinBone": "m_LeftHand",
+          "pivotOffset": [
+            0,
+            -0.06,
+            0.04
+          ],
+          "armLengthM": 0.42,
+          "propMassKg": 1.15,
+          "collisionRadiusM": 0.11,
+          "swingDamping": 1.8
         }
       }
     },
@@ -957,6 +977,30 @@
           "mlpParams": 120,
           "startTimeSec": 162.5,
           "reactiveToStepInside": true
+        },
+        "crowdInstanced": {
+          "agentCount": 36,
+          "startTimeSec": 146.0,
+          "ringRadiusMinM": 4.6,
+          "ringRadiusMaxM": 13.5,
+          "silhouetteHeightM": 1.74,
+          "fogTint": "#161f18",
+          "useMotionBricksPhase": true
+        },
+        "navMesh": {
+          "boundsMin": [
+            -12,
+            -0.2,
+            -34
+          ],
+          "boundsMax": [
+            12,
+            4.0,
+            34
+          ],
+          "cellSizeM": 1.5,
+          "agentRadiusM": 0.35,
+          "autoBuildObstacles": true
         }
       }
     },

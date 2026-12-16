@@ -79,16 +79,40 @@ export default function CharacterStudioPanel({
     if (!file || !ctrl) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Partial<ArkitMorphTrack>;
-      if (!Array.isArray(parsed.channels) || !Array.isArray(parsed.frames) || typeof parsed.fps !== 'number') {
-        onStatus('Invalid face JSON: expected { fps, channels[], frames[][] }');
+      const parsed = JSON.parse(text) as {
+        fps?: number;
+        channels?: string[];
+        frames?: Array<{ time?: number; weights?: Record<string, number> } | number[]>;
+      };
+      if (typeof parsed.fps !== 'number' || !Array.isArray(parsed.frames)) {
+        onStatus('Invalid face JSON: expected { fps, frames[] }');
         return;
       }
-      const track: ArkitMorphTrack = {
-        fps: parsed.fps,
-        channels: parsed.channels,
-        frames: parsed.frames,
-      };
+      const fps = Math.max(1, parsed.fps);
+      const frames: ArkitMorphTrack['frames'][number][] = [];
+      if (Array.isArray(parsed.channels)) {
+        const channels = parsed.channels;
+        for (let fi = 0; fi < parsed.frames.length; fi++) {
+          const row = parsed.frames[fi];
+          if (!Array.isArray(row)) continue;
+          const weights: Record<string, number> = {};
+          for (let ci = 0; ci < channels.length; ci++) {
+            const v = row[ci];
+            if (typeof v === 'number' && v !== 0) weights[channels[ci]] = v;
+          }
+          frames.push({ time: fi / fps, weights });
+        }
+      } else {
+        for (let fi = 0; fi < parsed.frames.length; fi++) {
+          const item = parsed.frames[fi];
+          if (!item || Array.isArray(item)) continue;
+          frames.push({
+            time: typeof item.time === 'number' ? item.time : fi / fps,
+            weights: item.weights ?? {},
+          });
+        }
+      }
+      const track: ArkitMorphTrack = { fps, frames };
       ctrl.setArkitFaceTrack(actorId, track);
       setUploadedTrackName(`${file.name} (${track.frames.length}f @ ${track.fps}fps)`);
       onStatus(`Loaded ARKit track ${file.name} onto ${actorId}`);
